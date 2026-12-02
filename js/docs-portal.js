@@ -114,6 +114,27 @@
     return stage.sessions.length === 0 || stage.sessions.every((s) => state.completions.has(keyOf('session', s.id)));
   }
 
+  // Topics can belong to a group (topics.group_name, e.g. "Solidworks - Designing"):
+  // the group shows as one entry that opens its own page, with topics.section headings.
+  function topicEntries(topics) {
+    const out = [];
+    for (const t of topics) {
+      const group = (t.group_name || '').trim() || null;
+      const last = out[out.length - 1];
+      if (group && last && last.group === group) last.items.push(t);
+      else out.push({ group, items: [t] });
+    }
+    return out;
+  }
+
+  function groupHref(stage, name) {
+    return `#/group/${stage.number}/${encodeURIComponent(name)}`;
+  }
+
+  function groupDone(items) {
+    return items.filter((t) => statusOf('topic', t.id) === 'verified').length;
+  }
+
   function findItem(kind, id) {
     for (const stage of state.stages) {
       const list = kind === 'session' ? stage.sessions : kind === 'topic' ? stage.topics : stage.projects;
@@ -248,9 +269,23 @@
         const groups = GROUPS.map((group) => {
           const list = stage[group.key];
           if (!list.length) return '';
-          return `<div class="nav-group-title">${group.title}</div>${list
-            .map((item) => navLink(group.kind, item, route.kind === group.kind && String(route.id) === String(item.id)))
-            .join('')}`;
+          const isActive = (kind, item) => route.kind === kind && String(route.id) === String(item.id);
+          const links =
+            group.kind !== 'topic'
+              ? list.map((item) => navLink(group.kind, item, isActive(group.kind, item))).join('')
+              : topicEntries(list)
+                  .map((entry) => {
+                    if (!entry.group) return navLink('topic', entry.items[0], isActive('topic', entry.items[0]));
+                    const onPage = route.kind === 'group' && Number(route.id) === stage.number && route.name === entry.group;
+                    const inside = onPage || entry.items.some((t) => isActive('topic', t));
+                    const lessons = inside
+                      ? `<div style="margin-left:12px">${entry.items.map((t) => navLink('topic', t, isActive('topic', t))).join('')}</div>`
+                      : '';
+                    return `<a class="nav-link${onPage ? ' is-active' : ''}" href="${escAttr(groupHref(stage, entry.group))}"${onPage ? ' aria-current="page"' : ''}>
+                      <span class="nav-link-text">${esc(entry.group)} (${groupDone(entry.items)}/${entry.items.length})</span></a>${lessons}`;
+                  })
+                  .join('');
+          return `<div class="nav-group-title">${group.title}</div>${links}`;
         }).join('');
 
         return `
@@ -482,6 +517,17 @@
       </a>`;
   }
 
+  function groupRow(stage, entry) {
+    const done = groupDone(entry.items);
+    const total = entry.items.length;
+    const badge = done === total ? `<span class="status-ok">${ICONS.check}Completed</span>` : '';
+    return `
+      <a class="item-row" href="${escAttr(groupHref(stage, entry.group))}">
+        <div class="item-row-main"><strong>${esc(entry.group)}</strong><span>${total} lessons${done ? ` · ${done} completed` : ''}</span></div>
+        ${badge}
+      </a>`;
+  }
+
   function renderStage(number) {
     const stage = state.stages.find((s) => s.number === Number(number));
     if (!stage) return notFound();
@@ -498,8 +544,46 @@
       ${stage.theme ? `<p class="doc-lead">${esc(stage.theme)}</p>` : ''}
       ${overviewCard('Stage progress', countsFor([stage]))}
       ${section('Sessions', 'session', stage.sessions, (s) => s.content)}
-      ${section('Topics', 'topic', stage.topics, (t) => t.learning_objectives)}
+      <h2 class="doc-section-title">Topics</h2>
+       <div class="item-list">${
+         stage.topics.length
+           ? topicEntries(stage.topics)
+               .map((e) => (e.group ? groupRow(stage, e) : itemRow('topic', e.items[0], e.items[0].learning_objectives)))
+               .join('')
+           : '<p class="content-note">Nothing here yet.</p>'
+       }</div>
       ${section('Projects', 'project', stage.projects, (p) => p.requirements || p.instructions)}`;
+  }
+
+  // One topic group (e.g. Stage 5 > Solidworks - Designing) with its lessons under section headings.
+  function renderGroup(number, name) {
+    const stage = state.stages.find((s) => s.number === Number(number));
+    const items = stage ? stage.topics.filter((t) => (t.group_name || '').trim() === name) : [];
+    if (!stage || !items.length) return notFound();
+    document.title = `${name} | Robodarshan Learning Portal`;
+    state.openStages.add(stage.id);
+    const sections = [];
+    for (const t of items) {
+      const title = (t.section || '').trim() || 'Lessons';
+      const last = sections[sections.length - 1];
+      if (last && last.title === title) last.items.push(t);
+      else sections.push({ title, items: [t] });
+    }
+    return `
+      ${crumbs([
+        { label: 'Learnings', href: '#/' },
+        { label: `Stage ${stage.number}`, href: `#/stage/${stage.number}` },
+        { label: name },
+      ])}
+      <h1 class="doc-title">${esc(name)}</h1>
+      <p class="doc-lead">Stage ${esc(stage.number)}: ${esc(stage.title)}</p>
+      ${overviewCard('Progress', [{ label: 'Lessons', done: groupDone(items), total: items.length }])}
+      ${sections
+        .map(
+          (sec) => `<h2 class="doc-section-title">${esc(sec.title)} (${sec.items.length})</h2>
+       <div class="item-list">${sec.items.map((t) => itemRow('topic', t, t.learning_objectives)).join('')}</div>`
+        )
+        .join('')}`;
   }
 
   function notFound() {
@@ -806,9 +890,11 @@
     document.title = `${item.title} | Robodarshan Learning Portal`;
     state.openStages.add(stage.id);
 
+    const groupName = kind === 'topic' ? (item.group_name || '').trim() : '';
     const crumbTrail = crumbs([
       { label: 'Learnings', href: '#/' },
       { label: `Stage ${stage.number}`, href: `#/stage/${stage.number}` },
+      ...(groupName ? [{ label: groupName, href: groupHref(stage, groupName) }] : []),
       { label: item.title },
     ]);
 
@@ -873,6 +959,13 @@
     if (!parts.length) return { kind: 'home' };
     const [kind, id] = parts;
     if (kind === 'stage' || kind === 'session' || kind === 'topic' || kind === 'project') return { kind, id };
+    if (kind === 'group' && parts[2]) {
+      try {
+        return { kind, id, name: decodeURIComponent(parts[2]) };
+      } catch (err) {
+        return { kind: 'home' };
+      }
+    }
     return { kind: 'home' };
   }
 
@@ -886,6 +979,7 @@
     let html;
     if (route.kind === 'home') html = renderHome();
     else if (route.kind === 'stage') html = renderStage(route.id);
+    else if (route.kind === 'group') html = renderGroup(route.id, route.name);
     else html = await renderLesson(route.kind, route.id);
 
     if (token !== routeToken) return; // a newer navigation superseded this one
@@ -1019,8 +1113,10 @@
     }
 
     const route = parseRoute();
-    const current = route.kind === 'stage' ? state.stages.find((s) => s.number === Number(route.id)) : null;
-    const owner = route.kind !== 'home' && route.kind !== 'stage' ? findItem(route.kind, route.id) : null;
+    const current =
+      route.kind === 'stage' || route.kind === 'group' ? state.stages.find((s) => s.number === Number(route.id)) : null;
+    const owner =
+      route.kind !== 'home' && route.kind !== 'stage' && route.kind !== 'group' ? findItem(route.kind, route.id) : null;
     const open = current || owner?.stage || state.stages[0];
     if (open) state.openStages.add(open.id);
 

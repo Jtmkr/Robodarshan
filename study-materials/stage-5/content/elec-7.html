@@ -1,0 +1,61 @@
+<section id="overview">
+<h2>Overview</h2>
+<p>Batteries give a voltage that changes as they discharge, but your ESP32, sensors and servos need a steady 3.3 V or 5 V. A voltage regulator makes that steady voltage. Choosing the wrong type is one of the most common reasons robots overheat or reset.</p>
+</section>
+
+<section id="watch">
+<h2>Watch</h2>
+<a class="video-link" href="https://www.youtube.com/watch?v=mxJWUrdqZrg" target="_blank" rel="noopener">1. Every Type of Voltage Regulator Explained (YouTube, 22:01)</a>
+</section>
+
+<section id="theory">
+<h2>Theory</h2>
+<h3>Linear regulators (7805, AMS1117, LDOs)</h3>
+<p>A linear regulator acts like an automatically adjusted resistor: it drops the extra voltage and turns it into <strong>heat</strong>.</p>
+<ul>
+<li>Power wasted: <code>P = (V<sub>in</sub> − V<sub>out</sub>) × I</code>.</li>
+<li>Efficiency is roughly <code>V<sub>out</sub> ÷ V<sub>in</sub></code>: 12 V → 5 V is only about 42% efficient.</li>
+<li>Example: 12 V → 5 V at 0.5 A wastes (12 − 5) × 0.5 = <strong>3.5 W</strong>. A 7805 in a TO-220 package without a heatsink heats up by roughly 50 °C per watt, so it overheats and shuts down.</li>
+<li><strong>Dropout voltage:</strong> the minimum headroom above V<sub>out</sub>. The 7805 needs about 2 V (so at least 7 V in for 5 V out), the AMS1117 about 1.1 V. <strong>LDOs</strong> (low-dropout) need only 0.1–0.4 V.</li>
+<li>Good: simple, cheap, very low noise. Needs input and output capacitors (check the datasheet).</li>
+</ul>
+
+<h3>Switching regulators (buck, boost, buck-boost)</h3>
+<p>A switching regulator turns a transistor on and off very fast and smooths the result with an inductor and capacitors. Little energy is lost, so efficiency is typically <strong>80–95%</strong>.</p>
+<ul>
+<li><strong>Buck</strong> (step-down), e.g. LM2596, MP1584, XL4015 modules: ideally <code>V<sub>out</sub> ≈ D × V<sub>in</sub></code>, where D is the duty cycle.</li>
+<li><strong>Boost</strong> (step-up), e.g. MT3608: makes a higher voltage, such as 5 V from a single 3.7 V Li-ion cell.</li>
+<li><strong>Buck-boost</strong>: keeps the output steady whether the input is above or below it.</li>
+<li>Trade-offs: output ripple and electrical noise (EMI), more parts, careful PCB layout needed.</li>
+</ul>
+
+<h3>Choosing a regulator</h3>
+<table>
+<thead><tr><th>Situation</th><th>Good choice</th></tr></thead>
+<tbody>
+<tr><td>Input only slightly above output, small current (e.g. 5 V → 3.3 V for an ESP32)</td><td>LDO (AMS1117-3.3, AP2112, ...)</td></tr>
+<tr><td>Big difference or big current (e.g. 2S/3S battery → 5 V for servos)</td><td>Buck converter</td></tr>
+<tr><td>Input below the output (1 Li-ion cell → 5 V)</td><td>Boost converter</td></tr>
+<tr><td>Noise-sensitive analog sensor after a buck</td><td>Buck to a slightly higher voltage, then an LDO</td></tr>
+</tbody>
+</table>
+
+<h3>Power tips for robots</h3>
+<ul>
+<li>Size for peaks: an ESP32 draws short peaks of about 0.5 A when Wi-Fi transmits; servos and motors draw much more at start-up.</li>
+<li>Power motors from the battery (through the motor driver), not from the logic regulator. Connect all grounds together.</li>
+<li>Put capacitors close to the loads: 100 nF ceramic at each chip, plus a bulk 10–100 µF electrolytic or ceramic near the regulator and the motor driver.</li>
+<li>Always calculate the power a linear regulator will waste before you use it.</li>
+</ul>
+</section>
+
+<section id="practice">
+<h2>Practice</h2>
+<ul>
+<li>Your robot has a 3S Li-ion battery (9–12.6 V). It needs 5 V at 1 A for servos and 3.3 V at 0.5 A for an ESP32. Design its power supply: choose the regulator types (and part numbers) and draw the block diagram.</li>
+<li>Calculate the power each regulator would waste, and show why a linear regulator from 12.6 V to 5 V would not work.</li>
+<li>Upload a photo of your diagram and calculations.</li>
+</ul>
+</section>
+
+<div class="callout callout-note"><div class="callout-title">About this video</div><p>Video: “Every Type of Voltage Regulator Explained” by Eric Explains on YouTube.</p></div>

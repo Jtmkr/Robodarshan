@@ -1047,6 +1047,45 @@ button {
   flex-shrink: 0;
 }
 
+.resource-link {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 14px;
+  padding: 14px 44px 14px 18px;
+  position: relative;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.resource-link small {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.resource-link::after {
+  content: "\2197";
+  position: absolute;
+  right: 18px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  font-size: 18px;
+}
+
+.resource-link:hover {
+  border-color: var(--accent);
+}
+
+.resource-link:hover::after {
+  color: var(--accent-strong);
+}
+
 .video-link:hover {
   border-color: var(--accent);
 }
@@ -2255,4 +2294,61 @@ button {
 .cp-field-hint {
   color: var(--text-muted);
   font-size: 13px;
+}
+
+/* lesson theory (under the player, above the practice) */
+
+.cp-theory {
+  margin-bottom: 18px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.cp-block-title {
+  margin: 14px 0 6px;
+  font-size: 18px;
+  color: var(--text);
+}
+
+.cp-theory .prose {
+  font-size: 15.5px;
+}
+
+/* theory-only lesson: no video, the frame shows a short panel instead */
+
+.cp-reading-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  background: var(--bg-elev-2);
+  color: var(--text-soft);
+}
+
+.cp-reading-panel strong {
+  color: var(--text);
+  font-size: 20px;
+}
+
+.cp-frame.is-reading .cp-reading-panel {
+  display: flex;
+}
+
+/* visibility (not display: none) keeps the YouTube player alive for the next video */
+.cp-frame.is-reading iframe {
+  visibility: hidden;
+}
+
+.cp-item.is-reading .cp-item-dur {
+  color: var(--accent-strong);
+}
+
+.cp-yt-link[hidden] {
+  display: none;
 }

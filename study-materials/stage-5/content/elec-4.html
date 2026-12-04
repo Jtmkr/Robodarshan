@@ -1,0 +1,75 @@
+<section id="overview">
+<h2>Overview</h2>
+<p>An encoder tells your robot how far and how fast each wheel has turned. With it you can drive a set distance, measure speed and run a PID speed controller.</p>
+</section>
+
+<section id="watch">
+<h2>Watch</h2>
+<a class="video-link" href="https://www.youtube.com/watch?v=o1Oev-B7ScM" target="_blank" rel="noopener">1. Understanding and using quadrature encoders - The Byte Sized Engineer (YouTube, 11:37)</a>
+</section>
+
+<section id="theory">
+<h2>Theory</h2>
+<h3>Quadrature signals</h3>
+<p>Most motor encoders are <strong>incremental quadrature</strong> encoders. They output two square waves, <strong>A</strong> and <strong>B</strong>, shifted by a quarter of a cycle (90°):</p>
+<ul>
+<li>If A changes before B, the shaft turns one way; if B leads A, it turns the other way. That is how you get the <strong>direction</strong>.</li>
+<li>Counting the edges gives the <strong>position</strong>; counts per second give the <strong>speed</strong>.</li>
+<li>Some encoders add an index pulse <strong>Z</strong> once per revolution.</li>
+</ul>
+<p>Hobby gear motors (N20, JGB37 and similar) usually have a <strong>Hall-effect</strong> magnetic encoder on the back of the motor shaft. Optical encoders use a slotted disc and an LED.</p>
+
+<h3>Resolution: PPR, CPR and the gearbox</h3>
+<ul>
+<li><strong>PPR</strong> (pulses per revolution): pulses on one channel for one turn of the encoder shaft.</li>
+<li>Counting both edges of both channels (<strong>4× decoding</strong>) gives <code>CPR = 4 × PPR</code>.</li>
+<li>The encoder sits on the motor shaft, before the gearbox, so at the wheel: <code>counts per wheel turn = 4 × PPR × gear ratio</code>. Example: 11 PPR, 1:30 gearbox → 4 × 11 × 30 = 1320 counts per wheel turn.</li>
+<li>Distance: <code>distance = counts ÷ counts per wheel turn × π × wheel diameter</code>.</li>
+<li>Speed: <code>RPM = (Δcounts ÷ counts per wheel turn) ÷ Δt(s) × 60</code>.</li>
+</ul>
+
+<h3>Wiring to an ESP32</h3>
+<ul>
+<li>Encoder VCC and GND: check the encoder's supply range. Many work from 3.3 V; if yours needs 5 V, make sure A and B do not go above 3.3 V at the ESP32 (use a level shifter or a voltage divider).</li>
+<li>A and B → two GPIOs. Many Hall encoders have open-collector outputs: enable pull-ups (<code>INPUT_PULLUP</code>) or add 10 kΩ resistors.</li>
+<li>Keep encoder wires away from motor wires, or twist them, to reduce noise.</li>
+</ul>
+
+<h3>Reading it: interrupts</h3>
+<p>Pulses arrive too fast to catch by polling in <code>loop()</code>. Use an interrupt on channel A and read B to decide the direction (2× decoding):</p>
+<pre><code>const int ENC_A = 18, ENC_B = 19;
+volatile long count = 0;
+
+void IRAM_ATTR onA() {
+  // A and B differ while A leads (one direction), match otherwise
+  if (digitalRead(ENC_A) != digitalRead(ENC_B)) count++;
+  else count--;
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(ENC_A, INPUT_PULLUP);
+  pinMode(ENC_B, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(ENC_A), onA, CHANGE);
+}
+
+void loop() {
+  noInterrupts();
+  long c = count;
+  interrupts();
+  Serial.println(c);
+  delay(100);
+}</code></pre>
+<p>For high speeds or four motors, the ESP32's hardware <strong>PCNT</strong> (pulse counter) peripheral counts pulses without using the CPU. The <code>ESP32Encoder</code> library uses it.</p>
+</section>
+
+<section id="practice">
+<h2>Practice</h2>
+<ul>
+<li>Connect an encoder motor to your ESP32 and print the count while you turn the wheel by hand. Check that the count goes up one way and down the other.</li>
+<li>Turn the wheel exactly one revolution and compare the count with <code>PPR × gear ratio × decoding factor</code>.</li>
+<li>Upload a photo of your setup and a screenshot of the serial monitor, and explain your numbers.</li>
+</ul>
+</section>
+
+<div class="callout callout-note"><div class="callout-title">About this video</div><p>Video: “Understanding and using quadrature encoders” by DigiKey (The Byte Sized Engineer) on YouTube. Pin numbers in the example code are only suggestions.</p></div>

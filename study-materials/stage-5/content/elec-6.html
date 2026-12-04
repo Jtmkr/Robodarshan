@@ -1,0 +1,82 @@
+<section id="overview">
+<h2>Overview</h2>
+<p>The INA219 measures voltage, current and power over I²C. On a robot it tells you the battery voltage and how much current the motors draw, which is useful for low-battery warnings and for detecting a stalled motor.</p>
+</section>
+
+<section id="watch">
+<h2>Watch</h2>
+<a class="video-link" href="https://www.youtube.com/watch?v=WI4pWs0DYPU" target="_blank" rel="noopener">1. How to use INA219 current sensor and make a DIY wattmeter (YouTube, 7:26)</a>
+</section>
+
+<section id="theory">
+<h2>Theory</h2>
+<h3>How it measures current</h3>
+<p>The current flows through a tiny <strong>shunt resistor</strong> (0.1 Ω on most modules). By Ohm's law the voltage across it is proportional to the current:</p>
+<p><code>I = V<sub>shunt</sub> ÷ R<sub>shunt</sub></code> (for example 50 mV across 0.1 Ω = 0.5 A).</p>
+<p>The INA219 measures that small voltage with a 12-bit ADC (10 µV steps), and also measures the <strong>bus voltage</strong>. It can multiply them internally to report power.</p>
+
+<h3>Key numbers</h3>
+<ul>
+<li>Bus voltage: 0–26 V.</li>
+<li>Shunt voltage: up to ±320 mV, which with the 0.1 Ω shunt means up to about ±3.2 A.</li>
+<li>Resolution with a 0.1 Ω shunt: about 0.1 mA per step.</li>
+<li>Supply: 3–5.5 V, so it runs directly from the ESP32's 3.3 V.</li>
+<li>I²C address 0x40 by default (A0/A1 solder jumpers give 0x40–0x4F, so several can share one bus).</li>
+</ul>
+
+<h3>High-side wiring</h3>
+<p>The INA219 goes in series on the <strong>positive</strong> wire, between the supply and the load:</p>
+<ul>
+<li>Battery + → <strong>VIN+</strong>; <strong>VIN−</strong> → load + (motor driver VM, for example).</li>
+<li>Battery −, load −, INA219 GND and ESP32 GND all connected together (it needs the common ground to measure bus voltage).</li>
+<li>VCC → 3.3 V, SDA → GPIO 21, SCL → GPIO 22 (the ESP32 DevKit's default I²C pins).</li>
+</ul>
+<p>The reported <em>bus voltage</em> is measured at VIN− (at the load). The supply voltage at VIN+ is <code>bus voltage + shunt voltage</code>.</p>
+
+<h3>Example code (Adafruit INA219 library)</h3>
+<pre><code>#include &lt;Wire.h&gt;
+#include &lt;Adafruit_INA219.h&gt;
+
+Adafruit_INA219 ina219;   // address 0x40
+
+void setup() {
+  Serial.begin(115200);
+  Wire.begin(21, 22);      // SDA, SCL
+  if (!ina219.begin()) {
+    Serial.println("INA219 not found - check the wiring");
+    while (true) delay(10);
+  }
+  // Default range: 32 V, 2 A. For small currents use:
+  // ina219.setCalibration_16V_400mA();
+}
+
+void loop() {
+  float shunt_mV = ina219.getShuntVoltage_mV();
+  float bus_V    = ina219.getBusVoltage_V();
+  float current  = ina219.getCurrent_mA();
+  float power    = ina219.getPower_mW();
+  float supply_V = bus_V + shunt_mV / 1000.0;
+
+  Serial.printf("Supply %.2f V | Load %.2f V | %.1f mA | %.0f mW\n",
+                supply_V, bus_V, current, power);
+  delay(500);
+}</code></pre>
+
+<h3>Tips</h3>
+<ul>
+<li>A negative current means VIN+ and VIN− are swapped.</li>
+<li>Stay within the module's current range: the shunt and the PCB traces get hot above about 3 A. For bigger currents, replace the shunt with a smaller one and recalibrate.</li>
+<li>Use it to warn at low battery voltage (for example below 3.5 V per Li-ion cell) and to spot a stalled motor (current jumps to the stall value).</li>
+</ul>
+</section>
+
+<section id="practice">
+<h2>Practice</h2>
+<ul>
+<li>Connect an INA219 to your ESP32 and measure the voltage and current of a load (a motor, an LED strip or a resistor).</li>
+<li>Compare the current reading with a multimeter in series with the load.</li>
+<li>Upload a photo of your setup and a screenshot of the serial monitor, and explain any difference between the INA219 and the multimeter.</li>
+</ul>
+</section>
+
+<div class="callout callout-note"><div class="callout-title">About this video</div><p>Video: “How to use INA219 current sensor with arduino and how to make DIY wattmeter using it” by miliohm on YouTube. The video uses an Arduino; the same library and code work on the ESP32 with the wiring above.</p></div>

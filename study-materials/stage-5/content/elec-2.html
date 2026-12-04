@@ -1,0 +1,99 @@
+<section id="overview">
+<h2>Overview</h2>
+<p>The TB6612FNG is a small dual H-bridge driver: one board runs two DC motors (left and right wheels of a robot) with direction and speed control. It is more efficient than the old L298N and works directly with 3.3 V boards like the ESP32.</p>
+</section>
+
+<section id="watch">
+<h2>Watch</h2>
+<a class="video-link" href="https://www.youtube.com/watch?v=JPPTRj0KWbg" target="_blank" rel="noopener">1. TB6612FNG H-Bridge Motor Controller - Better than L298N? (YouTube, 25:07)</a>
+</section>
+
+<section id="theory">
+<h2>Theory</h2>
+<h3>Key ratings</h3>
+<ul>
+<li><strong>Motor supply (VM):</strong> 2.5–13.5 V (absolute maximum 15 V).</li>
+<li><strong>Logic supply (VCC):</strong> 2.7–5.5 V, so 3.3 V from the ESP32 is fine.</li>
+<li><strong>Current:</strong> about 1.2 A continuous per channel, 3.2 A short peaks.</li>
+<li><strong>PWM:</strong> up to 100 kHz.</li>
+<li>MOSFET outputs with low on-resistance, plus thermal shutdown and under-voltage protection.</li>
+</ul>
+
+<h3>Pins</h3>
+<table>
+<thead><tr><th>Pin</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td>VM</td><td>Motor power (battery +)</td></tr>
+<tr><td>VCC</td><td>Logic power (3.3 V or 5 V)</td></tr>
+<tr><td>GND</td><td>Ground: connect to battery − <em>and</em> microcontroller GND</td></tr>
+<tr><td>AIN1, AIN2</td><td>Direction inputs for motor A</td></tr>
+<tr><td>PWMA</td><td>Speed (PWM) input for motor A</td></tr>
+<tr><td>AO1, AO2</td><td>Motor A terminals</td></tr>
+<tr><td>BIN1, BIN2, PWMB, BO1, BO2</td><td>The same for motor B</td></tr>
+<tr><td>STBY</td><td>Standby: must be HIGH for the outputs to work</td></tr>
+</tbody>
+</table>
+
+<h3>Truth table (one channel, STBY = HIGH)</h3>
+<table>
+<thead><tr><th>IN1</th><th>IN2</th><th>PWM</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>H</td><td>L</td><td>H</td><td>Clockwise (forward)</td></tr>
+<tr><td>L</td><td>H</td><td>H</td><td>Counter-clockwise (reverse)</td></tr>
+<tr><td>H</td><td>H</td><td>any</td><td>Short brake</td></tr>
+<tr><td>H/L differ</td><td></td><td>L</td><td>Short brake (during the PWM off-time)</td></tr>
+<tr><td>L</td><td>L</td><td>H</td><td>Stop: outputs off (coast)</td></tr>
+</tbody>
+</table>
+<p>If STBY is LOW, both motors are off no matter what the other pins say.</p>
+
+<h3>Wiring to an ESP32</h3>
+<ul>
+<li>VCC → 3.3 V, GND → GND (shared with the battery −), STBY → a GPIO (or 3.3 V to keep it always enabled).</li>
+<li>VM → motor battery + (for example a 2S Li-ion pack, 7.4 V). Add a 10–100 µF capacitor across VM and GND close to the board.</li>
+<li>AIN1, AIN2, PWMA (and the B pins) → any output-capable GPIOs. Avoid GPIO 34–39 (input only).</li>
+</ul>
+
+<h3>Example code (Arduino-ESP32 core 3.x)</h3>
+<pre><code>const int AIN1 = 26, AIN2 = 27, PWMA = 25, STBY = 33;
+
+void setup() {
+  pinMode(AIN1, OUTPUT);
+  pinMode(AIN2, OUTPUT);
+  pinMode(STBY, OUTPUT);
+  digitalWrite(STBY, HIGH);      // enable the driver
+  ledcAttach(PWMA, 20000, 8);    // 20 kHz PWM, 8-bit (0-255)
+}
+
+// speed: -255 (full reverse) ... 255 (full forward)
+void motorA(int speed) {
+  digitalWrite(AIN1, speed &gt; 0);
+  digitalWrite(AIN2, speed &lt; 0);
+  ledcWrite(PWMA, abs(speed));
+}
+
+void loop() {
+  motorA(180);  delay(2000);   // forward
+  motorA(0);    delay(1000);   // stop
+  motorA(-180); delay(2000);   // reverse
+}</code></pre>
+
+<h3>Common mistakes</h3>
+<ul>
+<li>Forgetting STBY: the motors never move.</li>
+<li>No common ground between the battery, driver and ESP32.</li>
+<li>Powering motors from the ESP32's 3.3 V or USB 5 V pin: the board resets when the motors start.</li>
+<li>Motors that draw more than about 1.2 A (stall current!) overheat the chip. Check your motor's stall current.</li>
+</ul>
+</section>
+
+<section id="practice">
+<h2>Practice</h2>
+<ul>
+<li>Wire a TB6612FNG to an ESP32 (or draw the wiring diagram if you don't have the parts) and drive one motor forward, stop and reverse.</li>
+<li>Change the speed with PWM and note the lowest duty cycle at which your motor starts to turn.</li>
+<li>Upload photos of your wiring (or diagram) and explain what you observed.</li>
+</ul>
+</section>
+
+<div class="callout callout-note"><div class="callout-title">About this video</div><p>Video: “TB6612FNG H-Bridge Motor Controller - Better than L298N?” by DroneBot Workshop on YouTube. Pin numbers in the example code are only suggestions.</p></div>

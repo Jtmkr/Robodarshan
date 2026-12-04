@@ -1,0 +1,68 @@
+<section id="overview">
+<h2>Overview</h2>
+<p>An IMU (inertial measurement unit) tells a robot how it is tilted and turning. Raw IMU data is noisy and drifts, so you always combine (filter) the sensors. This lesson covers the complementary filter, the simplest filter that works well.</p>
+</section>
+
+<section id="watch">
+<h2>Watch</h2>
+<a class="video-link" href="https://www.youtube.com/watch?v=whSw42XddsU" target="_blank" rel="noopener">1. Drone Control and the Complementary Filter (YouTube, 11:13)</a>
+</section>
+
+<section id="theory">
+<h2>Theory</h2>
+<h3>What is inside an IMU</h3>
+<table>
+<thead><tr><th>Sensor</th><th>Measures</th><th>Good at</th><th>Problem</th></tr></thead>
+<tbody>
+<tr><td>Accelerometer</td><td>Acceleration including gravity (m/s² or g)</td><td>Tilt when the robot is still</td><td>Noisy; any movement or vibration looks like tilt</td></tr>
+<tr><td>Gyroscope</td><td>Rotation rate (°/s)</td><td>Fast, smooth changes in angle</td><td>Integrating it drifts over time (bias)</td></tr>
+<tr><td>Magnetometer</td><td>Earth's magnetic field</td><td>Heading (yaw)</td><td>Disturbed by motors, steel and wires</td></tr>
+</tbody>
+</table>
+<p>Common chips: MPU6050 (accel + gyro, I²C), ICM-20948 (9-axis), BNO055/BNO085 (with built-in fusion that outputs orientation directly).</p>
+
+<h3>Angle from the accelerometer</h3>
+<p>When the robot is not accelerating, the accelerometer only sees gravity, so tilt can be calculated:</p>
+<pre><code>roll  = atan2(ay, az)
+pitch = atan2(-ax, sqrt(ay*ay + az*az))</code></pre>
+<p>Correct on average, but jumpy.</p>
+
+<h3>Angle from the gyroscope</h3>
+<p>Integrate the rate over time: <code>angle = angle + gyro_rate × dt</code>. Smooth and fast, but a tiny constant error (bias) adds up, so the angle slowly drifts away. Reduce bias by averaging the gyro for a second or two while the robot is still, and subtracting that offset.</p>
+
+<h3>The complementary filter</h3>
+<p>Trust the gyro for quick changes and the accelerometer for the long-term average:</p>
+<pre><code>angle = α × (angle + gyro_rate × dt) + (1 − α) × accel_angle</code></pre>
+<ul>
+<li>α is close to 1, typically 0.96–0.98.</li>
+<li>In effect: a <strong>high-pass</strong> filter on the gyro and a <strong>low-pass</strong> filter on the accelerometer.</li>
+<li>Time constant: <code>τ = α × dt ÷ (1 − α)</code>. With α = 0.98 and dt = 10 ms, τ ≈ 0.5 s: below about half a second the gyro dominates, beyond it the accelerometer corrects the drift.</li>
+</ul>
+
+<h3>Simple low-pass filter</h3>
+<p>To smooth any noisy reading (exponential moving average): <code>filtered = β × filtered + (1 − β) × new_reading</code>. A bigger β is smoother but slower to react.</p>
+
+<h3>Beyond the complementary filter</h3>
+<ul>
+<li><strong>Kalman filter:</strong> weighs the sensors using models of their noise; better results, more maths.</li>
+<li><strong>Madgwick / Mahony filters:</strong> full 3D orientation (quaternions) from accel + gyro (+ mag). Libraries exist for Arduino/ESP32.</li>
+</ul>
+
+<h3>Practical tips</h3>
+<ul>
+<li>Read the sensor at a fixed rate and measure the real <code>dt</code> with <code>micros()</code>.</li>
+<li>Watch the units: MPU6050 at ±250 °/s gives 131 counts per °/s; at ±2 g, 16384 counts per g. <code>atan2</code> returns radians (× 180/π for degrees).</li>
+<li>Mount the IMU firmly and close to the robot's centre; vibration from motors ruins accelerometer readings (soft foam mounting helps).</li>
+</ul>
+</section>
+
+<section id="practice">
+<h2>Practice</h2>
+<ul>
+<li>Read an MPU6050 (or any IMU) with your ESP32/Arduino and print three pitch angles: from the accelerometer only, from the gyro only, and from a complementary filter.</li>
+<li>Plot them with the Serial Plotter while you tilt and shake the board.</li>
+<li>Upload screenshots of the plot and explain which angle is noisy, which drifts, and how the filter fixes both.</li>
+</ul>
+</section>
+
+<div class="callout callout-note"><div class="callout-title">About this video</div><p>Video: “Drone Control and the Complementary Filter” by Brian Douglas on YouTube.</p></div>

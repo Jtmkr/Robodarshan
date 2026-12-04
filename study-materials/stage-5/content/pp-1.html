@@ -1,0 +1,80 @@
+<section id="overview">
+<h2>Overview</h2>
+<p>Before a robot can plan a route, it needs a map it can search. This lesson turns an arena into a grid, and finds the shortest path on it with breadth-first search (BFS).</p>
+</section>
+
+<section id="watch">
+<h2>Watch</h2>
+<a class="video-link" href="https://www.youtube.com/watch?v=KiCBXu4P-2Y" target="_blank" rel="noopener">1. Breadth First Search grid shortest path (YouTube, 16:51)</a>
+</section>
+
+<section id="theory">
+<h2>Theory</h2>
+<h3>The map: an occupancy grid</h3>
+<ul>
+<li>Divide the arena into equal square cells (for example 5 cm × 5 cm). Each cell is <strong>free</strong> (0) or <strong>blocked</strong> (1).</li>
+<li>Smaller cells give a more accurate map but many more cells to search.</li>
+<li><strong>Inflate the obstacles</strong> by the robot's radius: mark every cell closer than the radius to an obstacle as blocked too. Then you can plan as if the robot were a single point.</li>
+</ul>
+
+<h3>The grid is a graph</h3>
+<ul>
+<li>Each free cell is a <strong>node</strong>; moving to a neighbouring free cell is an <strong>edge</strong>.</li>
+<li><strong>4-connected:</strong> up, down, left, right. <strong>8-connected:</strong> also the four diagonals.</li>
+<li>When every move costs the same, the shortest path is simply the one with the fewest moves.</li>
+</ul>
+
+<h3>Breadth-first search (BFS)</h3>
+<p>BFS explores outwards from the start in rings: first every cell 1 step away, then every cell 2 steps away, and so on. The first time it reaches the goal, it has found a shortest path (in number of moves).</p>
+<ol>
+<li>Put the start cell in a <strong>queue</strong> (first in, first out) and mark it visited.</li>
+<li>Take the next cell from the queue. For each free, unvisited neighbour: mark it visited, remember which cell it came from (its <strong>parent</strong>), and add it to the queue.</li>
+<li>Repeat until the goal is taken from the queue (or the queue is empty: no path exists).</li>
+<li>Walk back from the goal through the parents to get the path.</li>
+</ol>
+
+<h3>Python example</h3>
+<pre><code>from collections import deque
+
+def bfs(grid, start, goal):
+    rows, cols = len(grid), len(grid[0])
+    parent = {start: None}
+    queue = deque([start])
+    while queue:
+        cell = queue.popleft()
+        if cell == goal:
+            path = []
+            while cell is not None:          # walk back through the parents
+                path.append(cell)
+                cell = parent[cell]
+            return path[::-1]
+        r, c = cell
+        for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):   # 4-connected
+            nr, nc = r + dr, c + dc
+            if 0 &lt;= nr &lt; rows and 0 &lt;= nc &lt; cols and grid[nr][nc] == 0 \
+                    and (nr, nc) not in parent:
+                parent[(nr, nc)] = cell
+                queue.append((nr, nc))
+    return None   # no path
+
+grid = [
+    [0, 0, 0, 0, 0],
+    [1, 1, 0, 1, 0],
+    [0, 0, 0, 1, 0],
+    [0, 1, 1, 1, 0],
+    [0, 0, 0, 0, 0],
+]
+print(bfs(grid, (0, 0), (4, 0)))</code></pre>
+<p>BFS visits every reachable cell at most once, so it runs in time proportional to the number of cells and edges.</p>
+</section>
+
+<section id="practice">
+<h2>Practice</h2>
+<ul>
+<li>Make a 10 × 10 grid with some obstacles (a wall with a gap works well) and run BFS from one corner to the other.</li>
+<li>Print the grid with the path drawn on it (for example <code>*</code> for path cells, <code>#</code> for walls), or plot it with matplotlib.</li>
+<li>Upload a screenshot of your grid and path, and explain what happens when you close the gap in the wall.</li>
+</ul>
+</section>
+
+<div class="callout callout-note"><div class="callout-title">About this video</div><p>Video: “Breadth First Search grid shortest path | Graph Theory” by WilliamFiset on YouTube.</p></div>

@@ -1,0 +1,49 @@
+<section id="overview">
+<h2>Overview</h2>
+<p>A MOSFET lets a 3.3 V microcontroller pin switch a much bigger load: a motor, an LED strip, a solenoid or a pump. This lesson covers how to choose one and wire it safely.</p>
+</section>
+
+<section id="watch">
+<h2>Watch</h2>
+<a class="video-link" href="https://www.youtube.com/watch?v=o4_NeqlJgOs" target="_blank" rel="noopener">1. Electronic Basics #23: Transistor (MOSFET) as a Switch (YouTube, 6:22)</a>
+</section>
+
+<section id="theory">
+<h2>Theory</h2>
+<h3>Gate, drain, source</h3>
+<p>An N-channel MOSFET has three pins: <strong>gate (G)</strong>, <strong>drain (D)</strong> and <strong>source (S)</strong>. The voltage between gate and source (V<sub>GS</sub>) decides whether current can flow from drain to source. The gate is insulated, so it draws almost no steady current: a MOSFET is <em>voltage</em>-controlled (unlike a BJT, which needs base current).</p>
+
+<h3>Low-side switch (the usual circuit)</h3>
+<ul>
+<li>Source → GND. Load between +V and drain.</li>
+<li>Gate HIGH → MOSFET on → load runs. Gate LOW → off.</li>
+<li><strong>Gate resistor</strong> (about 100 Ω) between the pin and the gate: limits the charging current spike and ringing.</li>
+<li><strong>Pull-down resistor</strong> (about 10 kΩ) from gate to source: keeps the MOSFET off while the microcontroller is booting and its pin is floating.</li>
+<li><strong>Flyback diode</strong> across inductive loads (motor, relay coil, solenoid), cathode to +V: absorbs the voltage spike at switch-off.</li>
+</ul>
+
+<h3>V<sub>GS(th)</sub> is not "fully on"</h3>
+<p>The threshold voltage V<sub>GS(th)</sub> is only where the MOSFET <em>starts</em> to conduct. To switch fully on, check the datasheet's <strong>R<sub>DS(on)</sub></strong> and the V<sub>GS</sub> it is specified at:</p>
+<ul>
+<li>A <strong>logic-level</strong> MOSFET has R<sub>DS(on)</sub> specified at 4.5 V or lower (some at 2.5 V), e.g. AO3400, IRLZ44N. Good for 5 V boards; for 3.3 V pick one rated at 2.5 V.</li>
+<li>Standard MOSFETs such as IRF540N or IRFZ44N are specified at 10 V: driven from 3.3 V they stay half-on and get hot. Use a gate driver or a logic-level part instead.</li>
+</ul>
+
+<h3>Heat: conduction and switching losses</h3>
+<p><strong>Conduction loss:</strong> <code>P = I² × R<sub>DS(on)</sub></code>. Example: 3 A through 0.03 Ω → 0.27 W, fine without a heatsink. The same 3 A through a half-on MOSFET at 0.5 Ω → 4.5 W, far too hot.</p>
+<p><strong>Switching loss:</strong> every time the MOSFET turns on or off, it briefly passes current while the voltage is still across it. Losses grow with PWM frequency and with slow gate drive. The gate is a small capacitor; charging it quickly needs current, which is why fast or high-power circuits use a gate driver IC.</p>
+
+<h3>High-side switching</h3>
+<p>To switch the positive side of a load, use a <strong>P-channel</strong> MOSFET (source to +V; pull the gate below the source to turn it on, up to the source to turn it off). With supplies above the logic voltage, drive the P-MOSFET gate through a small NPN or N-MOSFET.</p>
+</section>
+
+<section id="practice">
+<h2>Practice</h2>
+<ul>
+<li>Build (or draw) a low-side MOSFET switch that lets an ESP32/Arduino pin turn a 12 V motor or LED strip on and off. Include the gate resistor, the pull-down and the flyback diode.</li>
+<li>Pick a real MOSFET part number for it and write down its R<sub>DS(on)</sub> and the V<sub>GS</sub> it is rated at. Calculate the power it wastes at your load current.</li>
+<li>Upload photos of your circuit or schematic.</li>
+</ul>
+</section>
+
+<div class="callout callout-note"><div class="callout-title">About this video</div><p>Video: “Electronic Basics #23: Transistor (MOSFET) as a Switch” by GreatScott! on YouTube.</p></div>

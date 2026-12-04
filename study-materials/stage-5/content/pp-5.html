@@ -1,0 +1,72 @@
+<section id="overview">
+<h2>Overview</h2>
+<p>In maze competitions such as Micromouse, the robot does not know the maze in advance: it must explore, map the walls as it finds them, and plan as it goes. Flood fill is the classic algorithm for this. This lesson has no video: read the theory and do the practice.</p>
+</section>
+
+<section id="theory">
+<h2>Theory</h2>
+<h3>The maze problem</h3>
+<ul>
+<li>A classic Micromouse maze is 16 × 16 cells (180 mm each); the goal is the 2 × 2 block of cells in the centre. Half-size mazes are 32 × 32 cells.</li>
+<li>Walls sit <em>between</em> cells. The robot only learns where they are by sensing them (usually with IR or time-of-flight distance sensors facing front, left and right).</li>
+<li>The usual plan: <strong>explore</strong> to the goal, explore back to the start looking for better routes, then do a fast <strong>speed run</strong> along the shortest route found.</li>
+</ul>
+
+<h3>Why not just follow a wall?</h3>
+<p>The left-hand (or right-hand) rule, always keeping one hand on a wall, reaches the exit of a simple maze. But it fails when the goal is not connected to the outer wall, for example when it sits inside loops in the middle. Competition mazes are designed so that wall-following does not work, and it never finds the <em>shortest</em> route.</p>
+
+<h3>Flood fill</h3>
+<p>Flood fill gives every cell a number: its distance (in cells) to the goal. It is a BFS that starts <strong>from the goal</strong>:</p>
+<ol>
+<li>Set the goal cells to 0. Unknown walls are assumed <strong>not</strong> to exist (an optimistic map).</li>
+<li>Every open neighbour of a cell with value <em>n</em> gets <em>n</em> + 1, spreading outwards like water, until every cell has a value.</li>
+<li>The robot moves to the neighbouring cell (with no wall in between) that has the <strong>lowest</strong> value.</li>
+<li>In each new cell, it senses the walls around it and adds them to its map. If a new wall was found, it <strong>re-floods</strong>: recomputes all the values with the walls known so far.</li>
+<li>Repeat until it reaches a cell with value 0.</li>
+</ol>
+<p>Because unknown walls are treated as open, the robot is always heading along the shortest route it currently believes in, and every wall it discovers makes that belief more accurate.</p>
+
+<h3>Storing the maze</h3>
+<p>Store the walls of each cell as 4 bits (North, East, South, West): 16 × 16 cells fit in 256 bytes. When you add a wall to one cell, also add it to the neighbour on the other side (the east wall of one cell is the west wall of the next).</p>
+<pre><code>N, E, S, W = 1, 2, 4, 8
+DIRS = {N: (-1, 0), E: (0, 1), S: (1, 0), W: (0, -1)}
+OPPOSITE = {N: S, E: W, S: N, W: E}
+
+def flood(walls, size, goals):
+    """BFS from the goal cells over the walls known so far."""
+    INF = size * size
+    dist = [[INF] * size for _ in range(size)]
+    queue = list(goals)
+    for r, c in goals:
+        dist[r][c] = 0
+    for r, c in queue:                     # the list grows while we loop: a BFS queue
+        for d, (dr, dc) in DIRS.items():
+            nr, nc = r + dr, c + dc
+            if 0 &lt;= nr &lt; size and 0 &lt;= nc &lt; size and not walls[r][c] &amp; d \
+                    and dist[nr][nc] == INF:
+                dist[nr][nc] = dist[r][c] + 1
+                queue.append((nr, nc))
+    return dist
+
+def add_wall(walls, size, r, c, d):
+    walls[r][c] |= d
+    dr, dc = DIRS[d]
+    if 0 &lt;= r + dr &lt; size and 0 &lt;= c + dc &lt; size:
+        walls[r + dr][c + dc] |= OPPOSITE[d]</code></pre>
+
+<h3>Making it fast in real runs</h3>
+<ul>
+<li>Re-flood only when a new wall is found, not in every cell.</li>
+<li>For the speed run, prefer long straights and fewer turns: a path with more cells but fewer turns is often faster.</li>
+<li>Keep the robot centred in the corridor using the side sensors, and count cells with the wheel encoders.</li>
+</ul>
+</section>
+
+<section id="practice">
+<h2>Practice</h2>
+<ul>
+<li>Write a Python simulation: an 8 × 8 maze (draw your own) that the "robot" does not know at the start. It may only sense the walls of the cell it is standing in.</li>
+<li>Use flood fill to explore from the corner to the centre, re-flooding when it finds new walls. Print the distance values and the route taken.</li>
+<li>Upload screenshots of the maze, the distance values and the route, and explain how many cells the robot visited compared with the final shortest path.</li>
+</ul>
+</section>

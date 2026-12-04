@@ -1,0 +1,58 @@
+<section id="overview">
+<h2>Overview</h2>
+<p>An H-bridge lets a microcontroller run a DC motor forwards and backwards, and control its speed. Every motor driver module you will use (L298N, TB6612FNG, DRV8833...) is one or two H-bridges in a chip.</p>
+</section>
+
+<section id="watch">
+<h2>Watch</h2>
+<a class="video-link" href="https://www.youtube.com/watch?v=6HUs4ERsVkE" target="_blank" rel="noopener">1. How H-Bridge Motor Drivers Work! (Theory, Circuits, PCBs, Buying Guide) (YouTube, 9:04)</a>
+</section>
+
+<section id="theory">
+<h2>Theory</h2>
+<h3>Four switches around a motor</h3>
+<p>An H-bridge is four switches (transistors) arranged like the letter H, with the motor as the bar in the middle. Each side of the H is a <strong>leg</strong>: a high-side switch to the supply and a low-side switch to ground.</p>
+<ul>
+<li>Turn on the <strong>high-left and low-right</strong> switches: current flows through the motor one way, so it spins forward.</li>
+<li>Turn on the <strong>high-right and low-left</strong> switches: current flows the other way, so it spins in reverse.</li>
+</ul>
+
+<h3>The four useful states</h3>
+<table>
+<thead><tr><th>State</th><th>Switches on</th><th>What the motor does</th></tr></thead>
+<tbody>
+<tr><td>Forward</td><td>High-left + low-right</td><td>Spins one way</td></tr>
+<tr><td>Reverse</td><td>High-right + low-left</td><td>Spins the other way</td></tr>
+<tr><td>Coast</td><td>None</td><td>Freewheels to a slow stop</td></tr>
+<tr><td>Brake</td><td>Both low-side (or both high-side)</td><td>Motor terminals shorted together: stops quickly</td></tr>
+</tbody>
+</table>
+
+<h3>Shoot-through: the one state you must never allow</h3>
+<p>If the high-side <em>and</em> low-side switch of the <strong>same leg</strong> are on together, the supply is shorted straight to ground. This is called shoot-through and it burns transistors in milliseconds. Driver ICs prevent it with built-in logic and a short <strong>dead time</strong> (a pause with both switches off) when switching direction.</p>
+
+<h3>Speed control with PWM</h3>
+<p>To control speed, the bridge is switched on and off very fast with PWM (pulse-width modulation). The motor responds to the average voltage:</p>
+<p><code>V_average = duty cycle × V_supply</code> (for example 60% duty on a 12 V supply ≈ 7.2 V).</p>
+<p>Use a PWM frequency above about 20 kHz if you can, so the motor does not whine audibly.</p>
+
+<h3>Why diodes are needed</h3>
+<p>A motor is an inductor: when a switch turns off, the current wants to keep flowing and the voltage spikes. Flyback (freewheeling) diodes across each switch give that current a safe path. MOSFET H-bridges use the MOSFETs' built-in body diodes or extra Schottky diodes.</p>
+
+<h3>BJT vs MOSFET bridges</h3>
+<ul>
+<li><strong>L298N / L293D</strong> use bipolar transistors: they lose about 2 V or more across the bridge, so a 6 V motor on a 6 V battery only gets about 4 V, and the chip gets hot.</li>
+<li><strong>TB6612FNG, DRV8833</strong> use MOSFETs with very low on-resistance: almost the full battery voltage reaches the motor and far less heat is wasted.</li>
+</ul>
+</section>
+
+<section id="practice">
+<h2>Practice</h2>
+<ul>
+<li>Draw an H-bridge with four switches (S1–S4) and a motor. Mark which switches are on for forward, reverse, coast and brake.</li>
+<li>Circle the switch combinations that would cause shoot-through and explain in one line why they are dangerous.</li>
+<li>Upload a photo of your drawing.</li>
+</ul>
+</section>
+
+<div class="callout callout-note"><div class="callout-title">About this video</div><p>Video: “How H-Bridge Motor Drivers Work!” by Robonyx on YouTube.</p></div>

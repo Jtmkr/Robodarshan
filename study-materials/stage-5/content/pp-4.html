@@ -1,0 +1,63 @@
+<section id="overview">
+<h2>Overview</h2>
+<p>A planner gives you a list of points; the robot still has to drive along them smoothly. Pure pursuit is a simple, reliable path-following controller used on everything from small competition robots to self-driving cars.</p>
+</section>
+
+<section id="watch">
+<h2>Watch</h2>
+<a class="video-link" href="https://www.youtube.com/watch?v=zMdoLO4kRKg" target="_blank" rel="noopener">1. Vehicle Path Tracking Using Pure Pursuit Controller (YouTube, 10:35)</a>
+</section>
+
+<section id="theory">
+<h2>Theory</h2>
+<h3>Planning vs following</h3>
+<ul>
+<li>The <strong>planner</strong> (BFS, Dijkstra, A*) produces a path: a list of waypoints in the map.</li>
+<li>The <strong>controller</strong> turns that path into wheel speeds, many times per second.</li>
+<li>Both need the robot's <strong>pose</strong> (x, y, heading). On a small robot it usually comes from <strong>odometry</strong>: wheel encoders for distance and an IMU for heading (see the Electronics lessons).</li>
+</ul>
+
+<h3>The simplest follower: aim at the next waypoint</h3>
+<p>Compute the heading error to the next waypoint and correct it with a PID controller on the turning speed; switch to the next waypoint when you are close enough. It works, but the robot tends to zig-zag at each waypoint.</p>
+
+<h3>Pure pursuit</h3>
+<ol>
+<li>Choose a <strong>lookahead distance</strong> L<sub>d</sub>.</li>
+<li>Find the <strong>lookahead point</strong>: the point on the path that is L<sub>d</sub> ahead of the robot.</li>
+<li>Steer along the circular arc that passes through the robot and that point.</li>
+</ol>
+<p>Put the lookahead point in the robot's own frame (x forward, y to the left). The curvature of the arc is:</p>
+<pre><code>κ = 2 · y / L_d²</code></pre>
+<p>For a differential-drive robot driving at speed v with wheels a distance W apart:</p>
+<pre><code>ω       = v · κ             # turning rate (rad/s)
+v_left  = v − ω · W / 2
+v_right = v + ω · W / 2</code></pre>
+
+<h3>Choosing the lookahead distance</h3>
+<table>
+<thead><tr><th>L<sub>d</sub></th><th>Behaviour</th></tr></thead>
+<tbody>
+<tr><td>Small</td><td>Follows the path tightly, but oscillates and over-corrects</td></tr>
+<tr><td>Large</td><td>Smooth and stable, but cuts corners</td></tr>
+</tbody>
+</table>
+<p>A common rule is to scale L<sub>d</sub> with speed (faster → look further ahead), and to slow down before sharp turns.</p>
+
+<h3>Making a grid path drivable</h3>
+<ul>
+<li>A grid path has many tiny steps and sharp 45°/90° corners. Remove the points on straight lines, or smooth the path, before following it.</li>
+<li>Convert cells to real coordinates: <code>x = column × cell size</code>, <code>y = row × cell size</code> (mind the direction of your axes).</li>
+<li>Stop at the goal: when the remaining distance is less than L<sub>d</sub>, aim directly at the final point and slow down.</li>
+</ul>
+</section>
+
+<section id="practice">
+<h2>Practice</h2>
+<ul>
+<li>Simulate a differential-drive robot in Python (update x, y and heading each time step from v and ω) and make it follow the path from your A* lesson with pure pursuit.</li>
+<li>Try a small and a large lookahead distance and plot both driven paths against the planned path.</li>
+<li>Upload the plots and explain which lookahead you would choose for your competition robot, and why.</li>
+</ul>
+</section>
+
+<div class="callout callout-note"><div class="callout-title">About this video</div><p>Video: “Vehicle Path Tracking Using Pure Pursuit Controller” by MATLAB on YouTube. The ideas apply to any robot; you do not need MATLAB.</p></div>

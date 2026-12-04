@@ -104,7 +104,10 @@
   // Topics in a group (e.g. Solidworks) are a video course with no quiz or
   // completion, so they are left out of progress counts, the pager and search.
   const isGrouped = (topic) => Boolean((topic.group_name || '').trim());
-  const ownTopics = (stage) => stage.topics.filter((t) => !isGrouped(t));
+  // Links-only topics (topics.reading_only, e.g. Stage 5 ROS-2) just show their
+  // content: no quiz, no completion, not counted in progress.
+  const isReadingOnly = (topic) => topic.reading_only === true;
+  const ownTopics = (stage) => stage.topics.filter((t) => !isGrouped(t) && !isReadingOnly(t));
 
   function stageItems(stage) {
     return [
@@ -154,6 +157,7 @@
 
   const groupVideoCache = new Map(); // "stageNumber/name" -> Promise<video[]>
   const lessonPractice = new Map(); // topic id -> the lesson's practice tasks (HTML from its #practice section)
+  const lessonTheory = new Map(); // topic id -> { title, html } from its #theory section (optional)
 
   function youTubeIdFrom(href) {
     try {
@@ -187,11 +191,19 @@
         if (!html) return;
         const tpl = document.createElement('template');
         tpl.innerHTML = html;
+        const theory = tpl.content.querySelector('#theory');
+        if (theory) {
+          const heading = theory.querySelector('h2');
+          const title = heading?.textContent.trim() || 'Theory';
+          heading?.remove();
+          lessonTheory.set(items[lessonIndex].id, { title, html: theory.innerHTML.trim() });
+        }
         const practice = tpl.content.querySelector('#practice');
         if (practice) {
           practice.querySelector('h2')?.remove();
           lessonPractice.set(items[lessonIndex].id, practice.innerHTML.trim());
         }
+        const before = videos.length;
         tpl.content.querySelectorAll('a.video-link').forEach((a) => {
           const id = youTubeIdFrom(a.getAttribute('href'));
           if (!id) return;
@@ -200,6 +212,12 @@
           const title = text.replace(/\s*\((?:YouTube)?[^)]*\)\s*$/, '').replace(/^\d+\.\s*/, '').trim() || text;
           videos.push({ id, title, duration, seconds: parseDuration(duration), topic: items[lessonIndex], lessonIndex });
         });
+        // Theory-only lesson (no video): one "reading" item, so it still appears in
+        // the playlist and opens its theory + practice under the player.
+        if (videos.length === before && (theory || practice)) {
+          const topic = items[lessonIndex];
+          videos.push({ id: `read-${topic.id}`, reading: true, title: topic.title, duration: '', seconds: 0, topic, lessonIndex });
+        }
       });
       videos.forEach((v, i) => (v.index = i));
       return videos;
@@ -689,6 +707,10 @@
 
     const wanted = videos.find((v) => v.id === videoId) || videos.find((v) => v.id === store.last) || videos[0];
     const totalSeconds = videos.reduce((n, v) => n + v.seconds, 0);
+    const videoCount = videos.filter((v) => !v.reading).length;
+    const readingCount = videos.length - videoCount;
+    // The iframe always holds a real video (a theory-only item hides it).
+    const firstVideo = wanted.reading ? videos.find((v) => !v.reading) : wanted;
 
     const list = sectionsOf(items)
       .map(
@@ -709,10 +731,10 @@
                 ${own
                   .map(
                     (v) => `
-                  <a class="cp-item${store.watched.has(v.id) ? ' is-watched' : ''}" href="${escAttr(videoHref(stage, name, v.id))}" data-index="${v.index}" data-search="${escAttr(`${v.title} ${topic.title}`.toLowerCase())}">
+                  <a class="cp-item${store.watched.has(v.id) ? ' is-watched' : ''}${v.reading ? ' is-reading' : ''}" href="${escAttr(videoHref(stage, name, v.id))}" data-index="${v.index}" data-search="${escAttr(`${v.title} ${topic.title}`.toLowerCase())}">
                     <span class="cp-item-num">${v.index + 1}</span>
                     <span class="cp-item-title">${esc(v.title)}</span>
-                    ${v.duration ? `<span class="cp-item-dur">${esc(v.duration)}</span>` : ''}
+                    ${v.reading ? '<span class="cp-item-dur">Theory</span>' : v.duration ? `<span class="cp-item-dur">${esc(v.duration)}</span>` : ''}
                   </a>`
                   )
                   .join('')}
@@ -726,11 +748,15 @@
     return `
       ${crumbTrail}
       <h1 class="doc-title">${esc(name)}</h1>
-      <p class="doc-lead">Stage ${esc(stage.number)}: ${esc(stage.title)} &middot; ${videos.length} videos &middot; ${items.length} lessons${totalSeconds ? ` &middot; ${formatTotal(totalSeconds)}` : ''}</p>
+      <p class="doc-lead">Stage ${esc(stage.number)}: ${esc(stage.title)} &middot; ${videoCount} videos${readingCount ? ` &middot; ${readingCount} theory-only` : ''} &middot; ${items.length} lessons${totalSeconds ? ` &middot; ${formatTotal(totalSeconds)}` : ''}</p>
       <div class="course-player" data-course="${escAttr(`${stage.number}/${name}`)}">
         <div class="cp-main">
-          <div class="cp-frame">
-            <iframe id="cp-iframe" src="${escAttr(embedUrl(wanted.id, Boolean(videoId)))}" title="${escAttr(wanted.title)}"
+          <div class="cp-frame${wanted.reading ? ' is-reading' : ''}" id="cp-frame">
+            <div class="cp-reading-panel">
+              <strong>Theory-only lesson</strong>
+              <span>This lesson has no video. Read the theory below and do the practice.</span>
+            </div>
+            <iframe id="cp-iframe" src="${escAttr(firstVideo ? embedUrl(firstVideo.id, Boolean(videoId) && !wanted.reading) : 'about:blank')}" title="${escAttr(wanted.title)}"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
               referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
           </div>
@@ -815,7 +841,12 @@
     course.store.last = video.id;
     writeCourseStore(course.stage, course.name, course.store);
 
-    if (load) {
+    document.getElementById('cp-frame')?.classList.toggle('is-reading', Boolean(video.reading));
+    if (video.reading) {
+      if (course.ready) course.yt.pauseVideo();
+      course.pending = null;
+      markWatched(video); // opened = done, for a theory-only item
+    } else if (load) {
       if (course.ready) {
         if (autoplay) course.yt.loadVideoById(video.id);
         else course.yt.cueVideoById(video.id);
@@ -830,9 +861,11 @@
     const topic = video.topic;
     const lessonNo = video.lessonIndex + 1;
     const section = (topic.section || '').trim();
-    document.getElementById('cp-now-meta').textContent = `Video ${index + 1} of ${course.videos.length}${section ? ` · ${section}` : ''}`;
+    document.getElementById('cp-now-meta').textContent = `${video.reading ? 'Theory-only lesson' : 'Video'} · ${index + 1} of ${course.videos.length}${section ? ` · ${section}` : ''}`;
     document.getElementById('cp-now-title').textContent = video.title;
-    document.getElementById('cp-yt-link').href = `https://www.youtube.com/watch?v=${encodeURIComponent(video.id)}`;
+    const ytLink = document.getElementById('cp-yt-link');
+    ytLink.hidden = Boolean(video.reading);
+    if (!video.reading) ytLink.href = `https://www.youtube.com/watch?v=${encodeURIComponent(video.id)}`;
     // Same lesson as before: keep the practice card (and anything being typed in it).
     if (course.practiceTopicId !== topic.id) renderPracticeCard(topic, lessonNo);
 
@@ -952,7 +985,13 @@
                   }, 5000);
                 } else if (e.data === YT.PlayerState.ENDED) {
                   markWatched(video);
-                  if (document.getElementById('cp-autoplay')?.checked && current.index < current.videos.length - 1) {
+                  // Autoplay stays inside the section: it does not roll from one part
+                  // (or one alternative PCB playlist) into the next.
+                  const next = current.videos[current.index + 1];
+                  const sameSection = next && (next.topic.section || '') === (video.topic.section || '');
+                  const sameLesson = next && next.topic.id === video.topic.id;
+                  const alternatives = /only one option/i.test(video.topic.section || ''); // e.g. PCB Option A / B
+                  if (document.getElementById('cp-autoplay')?.checked && sameSection && (sameLesson || !alternatives)) {
                     selectVideo(current.index + 1);
                   }
                 }
@@ -1043,8 +1082,18 @@
     if (!card || !course) return;
     course.practiceTopicId = topic.id;
     const tasks = lessonPractice.get(topic.id);
+    const theory = lessonTheory.get(topic.id);
     const sub = practiceSubs.get(topic.id);
     const head = `
+      ${
+        theory
+          ? `<div class="cp-theory">
+        <div class="cp-lesson-card-text"><small>Lesson ${lessonNo}</small><strong>${esc(topic.title)}</strong></div>
+        <h3 class="cp-block-title">${esc(theory.title)}</h3>
+        <div class="prose">${theory.html}</div>
+      </div>`
+          : ''
+      }
       <div class="cp-practice-head">
         <div class="cp-lesson-card-text">
           <small>Lesson ${lessonNo} practice</small>
@@ -1056,10 +1105,12 @@
 
     if (practiceUnavailable) {
       card.innerHTML = `${head}<p class="content-note">Practice submissions are not available right now. Please try again later.</p>`;
+      addCopyButtons();
       return;
     }
     if (!sub || editing) {
       card.innerHTML = `${head}${practiceFormHtml(sub)}`;
+      addCopyButtons();
       wirePracticeForm(card, topic, lessonNo);
       return;
     }
@@ -1076,6 +1127,7 @@
         }
         <button type="button" class="btn btn-ghost cp-practice-edit">Update submission</button>
       </div>`;
+    addCopyButtons();
     card.querySelector('.cp-practice-edit').addEventListener('click', () => renderPracticeCard(topic, lessonNo, { editing: true }));
 
     const urls = (await signedImageUrls(sub.image_paths)).filter(Boolean);
@@ -1598,6 +1650,14 @@
            ${item.instructions ? `<div class="callout callout-note"><div class="callout-title">Instructions</div><p>${multiline(item.instructions)}</p></div>` : ''}`
         : '';
 
+    if (kind === 'topic' && isReadingOnly(item)) {
+      return `
+      ${crumbTrail}
+      <h1 class="doc-title">${esc(item.title)}</h1>
+      ${item.learning_objectives ? `<p class="doc-lead">${esc(item.learning_objectives)}</p>` : ''}
+      ${body}`;
+    }
+
     return `
       ${crumbTrail}
       <h1 class="doc-title">${esc(item.title)}</h1>
@@ -1710,7 +1770,7 @@
   function searchIndex() {
     return [
       ...state.stages.flatMap((stage) =>
-        stageItems(stage).map(({ kind, item }) => ({
+        [...stageItems(stage), ...stage.topics.filter(isReadingOnly).map((item) => ({ kind: 'topic', item }))].map(({ kind, item }) => ({
           href: hrefFor(kind, item.id),
           title: item.title,
           where: `Stage ${stage.number} · ${KIND_LABEL[kind]}`,

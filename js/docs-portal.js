@@ -9,6 +9,9 @@
 //   #/session/<id>          session details + attendance
 //   #/topic/<id>            lesson (HTML converted from the PDF) + quiz + completion
 //   #/project/<id>          project guide + quiz + submit for review
+//   #/group/<stage>/<name>[/v/<youtubeId>]
+//                           a topic group (e.g. Solidworks) as one course:
+//                           embedded YouTube player + playlist of every video
 //
 // Business rules are unchanged from the previous portal:
 //   - topic checkbox unlocks once the stage's session(s) are submitted AND
@@ -47,6 +50,7 @@
     article: document.getElementById('docs-article'),
     toc: document.getElementById('docs-toc'),
     main: document.getElementById('docs-main'),
+    shell: document.querySelector('.docs-shell'),
     sidebar: document.getElementById('docs-sidebar'),
     backdrop: document.getElementById('sidebar-backdrop'),
     sidebarToggle: document.getElementById('sidebar-toggle'),
@@ -97,10 +101,15 @@
     return `<div class="progress-bar" role="progressbar" aria-valuenow="${percent}" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar-fill" style="width:${percent}%"></div></div>`;
   }
 
+  // Topics in a group (e.g. Solidworks) are a video course with no quiz or
+  // completion, so they are left out of progress counts, the pager and search.
+  const isGrouped = (topic) => Boolean((topic.group_name || '').trim());
+  const ownTopics = (stage) => stage.topics.filter((t) => !isGrouped(t));
+
   function stageItems(stage) {
     return [
       ...stage.sessions.map((item) => ({ kind: 'session', item })),
-      ...stage.topics.map((item) => ({ kind: 'topic', item })),
+      ...ownTopics(stage).map((item) => ({ kind: 'topic', item })),
       ...stage.projects.map((item) => ({ kind: 'project', item })),
     ];
   }
@@ -131,8 +140,94 @@
     return `#/group/${stage.number}/${encodeURIComponent(name)}`;
   }
 
-  function groupDone(items) {
-    return items.filter((t) => statusOf('topic', t.id) === 'verified').length;
+  function groupItems(stage, name) {
+    return stage.topics.filter((t) => (t.group_name || '').trim() === name);
+  }
+
+  const videoHref = (stage, name, videoId) => `${groupHref(stage, name)}/v/${encodeURIComponent(videoId)}`;
+
+  /* ----------------------------------------------------------
+     Group videos: a topic group (e.g. Solidworks) plays as one course
+     playlist. The videos are read from the lessons' own HTML files
+     (the a.video-link YouTube links), so there is one source of truth.
+     ---------------------------------------------------------- */
+
+  const groupVideoCache = new Map(); // "stageNumber/name" -> Promise<video[]>
+  const lessonPractice = new Map(); // topic id -> the lesson's practice tasks (HTML from its #practice section)
+
+  function youTubeIdFrom(href) {
+    try {
+      const url = new URL(href, location.href);
+      if (/(^|\.)youtu\.be$/i.test(url.hostname)) return url.pathname.slice(1) || null;
+      if (!/(^|\.)youtube(-nocookie)?\.com$/i.test(url.hostname)) return null;
+      return url.searchParams.get('v') || (url.pathname.match(/\/(?:embed|shorts)\/([\w-]+)/) || [])[1] || null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function parseDuration(text) {
+    if (!text) return 0;
+    return text.split(':').reduce((sum, part) => sum * 60 + Number(part || 0), 0);
+  }
+
+  function formatTotal(seconds) {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.round((seconds % 3600) / 60);
+    return h ? `${h} h ${m} min` : `${m} min`;
+  }
+
+  function loadGroupVideos(stage, name) {
+    const key = `${stage.number}/${name}`;
+    if (groupVideoCache.has(key)) return groupVideoCache.get(key);
+    const items = groupItems(stage, name);
+    const promise = Promise.all(items.map((t) => fetchLessonHtml(contentUrlFor(t)))).then((pages) => {
+      const videos = [];
+      pages.forEach((html, lessonIndex) => {
+        if (!html) return;
+        const tpl = document.createElement('template');
+        tpl.innerHTML = html;
+        const practice = tpl.content.querySelector('#practice');
+        if (practice) {
+          practice.querySelector('h2')?.remove();
+          lessonPractice.set(items[lessonIndex].id, practice.innerHTML.trim());
+        }
+        tpl.content.querySelectorAll('a.video-link').forEach((a) => {
+          const id = youTubeIdFrom(a.getAttribute('href'));
+          if (!id) return;
+          const text = a.textContent.trim();
+          const duration = (text.match(/\((?:YouTube,\s*)?(\d+(?::\d+)+)\)\s*$/) || [])[1] || '';
+          const title = text.replace(/\s*\((?:YouTube)?[^)]*\)\s*$/, '').replace(/^\d+\.\s*/, '').trim() || text;
+          videos.push({ id, title, duration, seconds: parseDuration(duration), topic: items[lessonIndex], lessonIndex });
+        });
+      });
+      videos.forEach((v, i) => (v.index = i));
+      return videos;
+    });
+    groupVideoCache.set(key, promise);
+    return promise;
+  }
+
+  // Watched videos and the last one played, per user and group (this browser only).
+  function courseStoreKey(stage, name) {
+    return `rd-course:${state.user?.id || 'anon'}:${stage.number}/${name}`;
+  }
+
+  function readCourseStore(stage, name) {
+    try {
+      const data = JSON.parse(localStorage.getItem(courseStoreKey(stage, name)) || '{}');
+      return { last: data.last || null, watched: new Set(Array.isArray(data.watched) ? data.watched : []) };
+    } catch (err) {
+      return { last: null, watched: new Set() };
+    }
+  }
+
+  function writeCourseStore(stage, name, store) {
+    try {
+      localStorage.setItem(courseStoreKey(stage, name), JSON.stringify({ last: store.last, watched: [...store.watched] }));
+    } catch (err) {
+      /* storage unavailable: progress just won't persist */
+    }
   }
 
   function findItem(kind, id) {
@@ -276,13 +371,12 @@
               : topicEntries(list)
                   .map((entry) => {
                     if (!entry.group) return navLink('topic', entry.items[0], isActive('topic', entry.items[0]));
+                    // One entry for the whole group (it opens the course player); its
+                    // lessons are listed in the player's playlist, not here.
                     const onPage = route.kind === 'group' && Number(route.id) === stage.number && route.name === entry.group;
                     const inside = onPage || entry.items.some((t) => isActive('topic', t));
-                    const lessons = inside
-                      ? `<div style="margin-left:12px">${entry.items.map((t) => navLink('topic', t, isActive('topic', t))).join('')}</div>`
-                      : '';
-                    return `<a class="nav-link${onPage ? ' is-active' : ''}" href="${escAttr(groupHref(stage, entry.group))}"${onPage ? ' aria-current="page"' : ''}>
-                      <span class="nav-link-text">${esc(entry.group)} (${groupDone(entry.items)}/${entry.items.length})</span></a>${lessons}`;
+                    return `<a class="nav-link${inside ? ' is-active' : ''}" href="${escAttr(groupHref(stage, entry.group))}"${onPage ? ' aria-current="page"' : ''}>
+                      <span class="nav-link-text">${esc(entry.group)}</span></a>`;
                   })
                   .join('');
           return `<div class="nav-group-title">${group.title}</div>${links}`;
@@ -467,7 +561,7 @@
 
   function countsFor(stages) {
     const sum = (key, kind) => {
-      const items = stages.flatMap((s) => s[key]);
+      const items = stages.flatMap((s) => (key === 'topics' ? ownTopics(s) : s[key]));
       return { done: items.filter((i) => isVerified(kind, i.id)).length, total: items.length };
     };
     return [
@@ -518,13 +612,9 @@
   }
 
   function groupRow(stage, entry) {
-    const done = groupDone(entry.items);
-    const total = entry.items.length;
-    const badge = done === total ? `<span class="status-ok">${ICONS.check}Completed</span>` : '';
     return `
       <a class="item-row" href="${escAttr(groupHref(stage, entry.group))}">
-        <div class="item-row-main"><strong>${esc(entry.group)}</strong><span>${total} lessons${done ? ` · ${done} completed` : ''}</span></div>
-        ${badge}
+        <div class="item-row-main"><strong>${esc(entry.group)}</strong><span>Video course · ${entry.items.length} lessons</span></div>
       </a>`;
   }
 
@@ -555,36 +645,610 @@
       ${section('Projects', 'project', stage.projects, (p) => p.requirements || p.instructions)}`;
   }
 
-  // One topic group (e.g. Stage 5 > Solidworks - Designing) with its lessons under section headings.
-  function renderGroup(number, name) {
+  /* -------- course player: one topic group as a single video playlist -------- */
+
+  // The live player, while a group page is on screen.
+  let course = null; // { key, stage, name, videos, store, index, iframe, yt, ready, pending, timer }
+
+  function sectionsOf(items) {
+    const sections = [];
+    items.forEach((t, lessonIndex) => {
+      const title = (t.section || '').trim() || 'Lessons';
+      const last = sections[sections.length - 1];
+      const lesson = { topic: t, lessonIndex };
+      if (last && last.title === title) last.lessons.push(lesson);
+      else sections.push({ title, lessons: [lesson] });
+    });
+    return sections;
+  }
+
+  function embedUrl(videoId, autoplay) {
+    const origin = /^https?:/.test(location.protocol) ? `&origin=${encodeURIComponent(location.origin)}` : '';
+    return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?enablejsapi=1&rel=0&modestbranding=1&playsinline=1${origin}${autoplay ? '&autoplay=1' : ''}`;
+  }
+
+  async function renderGroup(number, name, videoId) {
     const stage = state.stages.find((s) => s.number === Number(number));
-    const items = stage ? stage.topics.filter((t) => (t.group_name || '').trim() === name) : [];
+    const items = stage ? groupItems(stage, name) : [];
     if (!stage || !items.length) return notFound();
     document.title = `${name} | Robodarshan Learning Portal`;
     state.openStages.add(stage.id);
-    const sections = [];
-    for (const t of items) {
-      const title = (t.section || '').trim() || 'Lessons';
-      const last = sections[sections.length - 1];
-      if (last && last.title === title) last.items.push(t);
-      else sections.push({ title, items: [t] });
+
+    const [videos] = await Promise.all([loadGroupVideos(stage, name), loadPracticeSubmissions(items)]);
+    const store = readCourseStore(stage, name);
+    const crumbTrail = crumbs([
+      { label: 'Learnings', href: '#/' },
+      { label: `Stage ${stage.number}`, href: `#/stage/${stage.number}` },
+      { label: name },
+    ]);
+
+    if (!videos.length) {
+      return `${crumbTrail}<h1 class="doc-title">${esc(name)}</h1>
+        <p class="content-note">The videos for this course could not be loaded. Please refresh and try again.</p>`;
     }
+
+    const wanted = videos.find((v) => v.id === videoId) || videos.find((v) => v.id === store.last) || videos[0];
+    const totalSeconds = videos.reduce((n, v) => n + v.seconds, 0);
+
+    const list = sectionsOf(items)
+      .map(
+        (sec) => `
+        <div class="cp-section" data-section>
+          <div class="cp-section-title">${esc(sec.title)}</div>
+          ${sec.lessons
+            .map(({ topic, lessonIndex }) => {
+              const own = videos.filter((v) => v.lessonIndex === lessonIndex);
+              if (!own.length) return '';
+              return `
+              <div class="cp-lesson" data-lesson>
+                <div class="cp-lesson-head" data-topic="${escAttr(topic.id)}">
+                  <span class="cp-lesson-name">${lessonIndex + 1}. ${esc(topic.title)}</span>${
+                    practiceSubs.has(topic.id) ? `<span class="cp-lesson-sub" title="Practice submitted">${ICONS.check}</span>` : ''
+                  }
+                </div>
+                ${own
+                  .map(
+                    (v) => `
+                  <a class="cp-item${store.watched.has(v.id) ? ' is-watched' : ''}" href="${escAttr(videoHref(stage, name, v.id))}" data-index="${v.index}" data-search="${escAttr(`${v.title} ${topic.title}`.toLowerCase())}">
+                    <span class="cp-item-num">${v.index + 1}</span>
+                    <span class="cp-item-title">${esc(v.title)}</span>
+                    ${v.duration ? `<span class="cp-item-dur">${esc(v.duration)}</span>` : ''}
+                  </a>`
+                  )
+                  .join('')}
+              </div>`;
+            })
+            .join('')}
+        </div>`
+      )
+      .join('');
+
     return `
-      ${crumbs([
-        { label: 'Learnings', href: '#/' },
-        { label: `Stage ${stage.number}`, href: `#/stage/${stage.number}` },
-        { label: name },
-      ])}
+      ${crumbTrail}
       <h1 class="doc-title">${esc(name)}</h1>
-      <p class="doc-lead">Stage ${esc(stage.number)}: ${esc(stage.title)}</p>
-      ${overviewCard('Progress', [{ label: 'Lessons', done: groupDone(items), total: items.length }])}
-      ${sections
-        .map(
-          (sec) => `<h2 class="doc-section-title">${esc(sec.title)} (${sec.items.length})</h2>
-       <div class="item-list">${sec.items.map((t) => itemRow('topic', t, t.learning_objectives)).join('')}</div>`
-        )
-        .join('')}`;
+      <p class="doc-lead">Stage ${esc(stage.number)}: ${esc(stage.title)} &middot; ${videos.length} videos &middot; ${items.length} lessons${totalSeconds ? ` &middot; ${formatTotal(totalSeconds)}` : ''}</p>
+      <div class="course-player" data-course="${escAttr(`${stage.number}/${name}`)}">
+        <div class="cp-main">
+          <div class="cp-frame">
+            <iframe id="cp-iframe" src="${escAttr(embedUrl(wanted.id, Boolean(videoId)))}" title="${escAttr(wanted.title)}"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+          </div>
+          <div class="cp-now">
+            <div class="cp-now-meta" id="cp-now-meta"></div>
+            <h2 class="cp-now-title" id="cp-now-title"></h2>
+            <div class="cp-controls">
+              <button type="button" class="btn btn-ghost cp-btn" data-step="-1">&larr; Previous</button>
+              <button type="button" class="btn cp-btn" data-step="1">Next video &rarr;</button>
+              <label class="cp-autoplay"><input type="checkbox" id="cp-autoplay" checked> Autoplay next</label>
+              <a class="cp-yt-link" id="cp-yt-link" target="_blank" rel="noopener">Open on YouTube</a>
+            </div>
+            <div class="cp-lesson-card" id="cp-lesson-card"></div>
+          </div>
+        </div>
+        <aside class="cp-list" aria-label="Course playlist">
+          <div class="cp-list-head">
+            <div class="cp-list-top"><strong>Course playlist</strong><span id="cp-watched-count"></span></div>
+            <div id="cp-watched-bar"></div>
+            <input type="search" class="cp-search" id="cp-search" placeholder="Find a video by name..." autocomplete="off" aria-label="Find a video by name">
+          </div>
+          <div class="cp-list-body" id="cp-list-body">
+            ${list}
+            <p class="cp-empty" id="cp-empty" hidden>No videos match.</p>
+          </div>
+        </aside>
+      </div>`;
   }
+
+  /* YouTube IFrame API: optional. Without it the plain embed still plays;
+     with it we get autoplay-next and "watched" ticks. */
+  let ytApiPromise = null;
+
+  function loadYouTubeApi() {
+    if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
+    if (ytApiPromise) return ytApiPromise;
+    ytApiPromise = new Promise((resolve, reject) => {
+      const previous = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => {
+        if (typeof previous === 'function') previous();
+        resolve(window.YT);
+      };
+      const script = document.createElement('script');
+      script.src = 'https://www.youtube.com/iframe_api';
+      script.async = true;
+      script.onerror = () => {
+        ytApiPromise = null;
+        reject(new Error('YouTube player API failed to load'));
+      };
+      document.head.appendChild(script);
+    });
+    return ytApiPromise;
+  }
+
+  function stopCourse() {
+    if (!course) return;
+    clearInterval(course.timer);
+    course = null;
+  }
+
+  function markWatched(video) {
+    if (!course || course.store.watched.has(video.id)) return;
+    course.store.watched.add(video.id);
+    writeCourseStore(course.stage, course.name, course.store);
+    els.article.querySelector(`.cp-item[data-index="${video.index}"]`)?.classList.add('is-watched');
+    updateWatchedCount();
+  }
+
+  function updateWatchedCount() {
+    const watched = course.videos.filter((v) => course.store.watched.has(v.id)).length;
+    document.getElementById('cp-watched-count').textContent = `${watched}/${course.videos.length} watched`;
+    document.getElementById('cp-watched-bar').innerHTML = progressBar(watched, course.videos.length);
+  }
+
+  // Shows video `index` in the "now playing" area and the playlist; loads it
+  // into the player unless `load` is false (initial render: already in the iframe).
+  function selectVideo(index, { autoplay = true, load = true } = {}) {
+    if (!course) return;
+    const video = course.videos[index];
+    if (!video) return;
+    course.index = index;
+    course.store.last = video.id;
+    writeCourseStore(course.stage, course.name, course.store);
+
+    if (load) {
+      if (course.ready) {
+        if (autoplay) course.yt.loadVideoById(video.id);
+        else course.yt.cueVideoById(video.id);
+      } else if (course.yt) {
+        course.pending = { id: video.id, autoplay };
+      } else {
+        course.iframe.src = embedUrl(video.id, autoplay);
+      }
+    }
+    course.iframe.title = video.title;
+
+    const topic = video.topic;
+    const lessonNo = video.lessonIndex + 1;
+    const section = (topic.section || '').trim();
+    document.getElementById('cp-now-meta').textContent = `Video ${index + 1} of ${course.videos.length}${section ? ` · ${section}` : ''}`;
+    document.getElementById('cp-now-title').textContent = video.title;
+    document.getElementById('cp-yt-link').href = `https://www.youtube.com/watch?v=${encodeURIComponent(video.id)}`;
+    // Same lesson as before: keep the practice card (and anything being typed in it).
+    if (course.practiceTopicId !== topic.id) renderPracticeCard(topic, lessonNo);
+
+    els.article.querySelectorAll('.cp-btn[data-step]').forEach((btn) => {
+      btn.disabled = Number(btn.dataset.step) < 0 ? index === 0 : index === course.videos.length - 1;
+    });
+    els.article.querySelectorAll('.cp-item.is-current').forEach((el) => {
+      el.classList.remove('is-current');
+      el.removeAttribute('aria-current');
+    });
+    const item = els.article.querySelector(`.cp-item[data-index="${index}"]`);
+    if (item) {
+      item.classList.add('is-current');
+      item.setAttribute('aria-current', 'true');
+      // Scroll inside the playlist only (scrollIntoView would also move the page).
+      const body = document.getElementById('cp-list-body');
+      const top = item.offsetTop; // .cp-list-body is the offsetParent (position: relative)
+      if (top < body.scrollTop || top + item.offsetHeight > body.scrollTop + body.clientHeight) {
+        body.scrollTop = Math.max(0, top - body.clientHeight / 3);
+      }
+    }
+
+    // Keep the address pointing at this video (shareable) without re-rendering.
+    const href = videoHref(course.stage, course.name, video.id);
+    if (location.hash !== href) history.replaceState(null, '', href);
+  }
+
+  function wireCoursePlayer(route) {
+    stopCourse();
+    const root = els.article.querySelector('.course-player');
+    if (!root) return;
+    const stage = state.stages.find((s) => s.number === Number(route.id));
+    const key = root.dataset.course;
+    loadGroupVideos(stage, route.name).then((videos) => {
+      if (els.article.querySelector('.course-player') !== root) return; // navigated away
+      const store = readCourseStore(stage, route.name);
+      const start = Math.max(
+        0,
+        videos.findIndex((v) => v.id === route.video) !== -1
+          ? videos.findIndex((v) => v.id === route.video)
+          : videos.findIndex((v) => v.id === store.last)
+      );
+      course = { key, stage, name: route.name, videos, store, index: start, iframe: document.getElementById('cp-iframe'), yt: null, ready: false, pending: null, timer: null, practiceTopicId: null };
+      updateWatchedCount();
+      selectVideo(start, { load: false });
+      if (!route.video) history.replaceState(null, '', videoHref(stage, route.name, videos[start].id));
+
+      root.addEventListener('click', (event) => {
+        const item = event.target.closest('.cp-item');
+        if (item && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0) {
+          event.preventDefault();
+          selectVideo(Number(item.dataset.index));
+          if (window.matchMedia('(max-width: 1100px)').matches) course.iframe.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
+        }
+        const step = event.target.closest('.cp-btn[data-step]');
+        if (step && course) selectVideo(course.index + Number(step.dataset.step));
+      });
+
+      const search = document.getElementById('cp-search');
+      search.addEventListener('input', () => {
+        const query = search.value.trim().toLowerCase();
+        let any = false;
+        root.querySelectorAll('[data-section]').forEach((sec) => {
+          let secAny = false;
+          sec.querySelectorAll('[data-lesson]').forEach((lesson) => {
+            let lessonAny = false;
+            lesson.querySelectorAll('.cp-item').forEach((el) => {
+              const hit = !query || el.dataset.search.includes(query);
+              el.hidden = !hit;
+              lessonAny = lessonAny || hit;
+            });
+            lesson.hidden = !lessonAny;
+            secAny = secAny || lessonAny;
+          });
+          sec.hidden = !secAny;
+          any = any || secAny;
+        });
+        document.getElementById('cp-empty').hidden = any;
+      });
+      search.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter') return;
+        const first = root.querySelector('.cp-item:not([hidden])');
+        if (first) {
+          event.preventDefault();
+          selectVideo(Number(first.dataset.index));
+        }
+      });
+
+      loadYouTubeApi()
+        .then((YT) => {
+          if (!course || course.key !== key || !document.contains(course.iframe)) return;
+          const current = course;
+          current.yt = new YT.Player(current.iframe, {
+            events: {
+              onReady: () => {
+                current.ready = true;
+                if (current.pending) {
+                  const { id, autoplay } = current.pending;
+                  current.pending = null;
+                  if (autoplay) current.yt.loadVideoById(id);
+                  else current.yt.cueVideoById(id);
+                }
+              },
+              onStateChange: (e) => {
+                if (course !== current) return;
+                clearInterval(current.timer);
+                const video = current.videos[current.index];
+                if (e.data === YT.PlayerState.PLAYING) {
+                  // Counts as watched at 90%, even if the learner skips the end.
+                  current.timer = setInterval(() => {
+                    const duration = current.yt.getDuration?.() || 0;
+                    if (duration && current.yt.getCurrentTime() / duration >= 0.9) {
+                      markWatched(current.videos[current.index]);
+                      clearInterval(current.timer);
+                    }
+                  }, 5000);
+                } else if (e.data === YT.PlayerState.ENDED) {
+                  markWatched(video);
+                  if (document.getElementById('cp-autoplay')?.checked && current.index < current.videos.length - 1) {
+                    selectVideo(current.index + 1);
+                  }
+                }
+              },
+            },
+          });
+        })
+        .catch((err) => console.warn(err.message)); // the plain embed keeps working
+    });
+  }
+
+  /* -------- practice submissions (one per learner per lesson; see migration 023) -------- */
+
+  const PRACTICE_BUCKET = 'practice-submissions';
+  const PRACTICE_MAX_FILES = 5;
+  const PRACTICE_MAX_BYTES = 5 * 1024 * 1024;
+  const PRACTICE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+  const PRACTICE_XP = 10; // awarded by the database on the first submission only (migration 024)
+
+  const practiceSubs = new Map(); // topic id -> practice_submissions row (this user)
+  let practiceUnavailable = false; // table missing / not readable: show a note instead of the form
+
+  async function loadPracticeSubmissions(items) {
+    const { data, error } = await supabaseClient
+      .from('practice_submissions')
+      .select('*')
+      .eq('user_id', state.user.id)
+      .in('topic_id', items.map((t) => t.id));
+    if (error) {
+      console.error('Failed to load practice submissions:', error.message);
+      practiceUnavailable = true;
+      return;
+    }
+    practiceUnavailable = false;
+    items.forEach((t) => practiceSubs.delete(t.id));
+    (data || []).forEach((row) => practiceSubs.set(row.topic_id, row));
+  }
+
+  async function signedImageUrls(paths) {
+    if (!paths || !paths.length) return [];
+    const { data, error } = await supabaseClient.storage.from(PRACTICE_BUCKET).createSignedUrls(paths, 3600);
+    if (error) {
+      console.error('Failed to load practice images:', error.message);
+      return [];
+    }
+    // Same order as `paths`; null where a URL could not be made.
+    return paths.map((path) => (data || []).find((d) => d.path === path)?.signedUrl || null);
+  }
+
+  function practiceStatusChip(sub) {
+    if (!sub) return `<span class="chip chip-xp">${ICONS.bolt}+${PRACTICE_XP} XP</span>`;
+    return `<span class="cp-practice-chips">
+      <span class="chip chip-xp">${ICONS.bolt}${PRACTICE_XP} XP earned</span>
+      ${
+        sub.status === 'reviewed'
+          ? `<span class="chip chip-done">${ICONS.check}Reviewed</span>`
+          : `<span class="chip chip-pending">${ICONS.check}Submitted</span>`
+      }</span>`;
+  }
+
+  function practiceFormHtml(sub) {
+    return `
+      <form class="cp-practice-form" novalidate>
+        <div class="cp-field">
+          <span>Images of your work <small>(1 to ${PRACTICE_MAX_FILES}; PNG, JPG, WebP or GIF; max 5 MB each)</small></span>
+          <div class="cp-previews" aria-live="polite"></div>
+          <label class="btn btn-ghost cp-add-images">
+            <input type="file" class="cp-practice-files" accept="${PRACTICE_TYPES.join(',')}" multiple>
+            + Add images
+          </label>
+        </div>
+        <label class="cp-field">
+          <span>Explanation <small>(optional: what the problem was, how you solved it, anything you got stuck on)</small></span>
+          <textarea class="cp-practice-text" rows="5" maxlength="5000">${sub ? esc(sub.explanation || '') : ''}</textarea>
+        </label>
+        <p class="cp-form-error" role="alert" hidden></p>
+        <div class="cp-form-actions">
+          <button type="submit" class="btn">${sub ? 'Update submission' : `Submit practice (+${PRACTICE_XP} XP)`}</button>
+          ${sub ? '<small class="cp-field-hint">Updating does not earn more XP.</small>' : ''}
+          ${sub ? '<button type="button" class="btn btn-ghost cp-practice-cancel">Cancel</button>' : ''}
+        </div>
+      </form>`;
+  }
+
+  // Fills the practice card for `topic` (lesson `lessonNo`). editing: show the form even if submitted.
+  async function renderPracticeCard(topic, lessonNo, { editing = false } = {}) {
+    const card = document.getElementById('cp-lesson-card');
+    if (!card || !course) return;
+    course.practiceTopicId = topic.id;
+    const tasks = lessonPractice.get(topic.id);
+    const sub = practiceSubs.get(topic.id);
+    const head = `
+      <div class="cp-practice-head">
+        <div class="cp-lesson-card-text">
+          <small>Lesson ${lessonNo} practice</small>
+          <strong>${esc(topic.title)}</strong>
+        </div>
+        ${practiceStatusChip(sub)}
+      </div>
+      ${tasks ? `<div class="prose cp-practice-tasks">${tasks}</div>` : ''}`;
+
+    if (practiceUnavailable) {
+      card.innerHTML = `${head}<p class="content-note">Practice submissions are not available right now. Please try again later.</p>`;
+      return;
+    }
+    if (!sub || editing) {
+      card.innerHTML = `${head}${practiceFormHtml(sub)}`;
+      wirePracticeForm(card, topic, lessonNo);
+      return;
+    }
+
+    card.innerHTML = `${head}
+      <div class="cp-sub">
+        <div class="cp-sub-meta">Your submission &middot; ${esc(new Date(sub.submitted_at).toLocaleString())}</div>
+        <div class="cp-sub-images" id="cp-sub-images">${sub.image_paths?.length ? '<span class="cp-sub-loading">Loading images...</span>' : ''}</div>
+        ${sub.explanation ? `<p class="cp-sub-text">${multiline(sub.explanation)}</p>` : ''}
+        ${
+          sub.feedback
+            ? `<div class="callout callout-note"><div class="callout-title">Feedback</div><p>${multiline(sub.feedback)}</p></div>`
+            : ''
+        }
+        <button type="button" class="btn btn-ghost cp-practice-edit">Update submission</button>
+      </div>`;
+    card.querySelector('.cp-practice-edit').addEventListener('click', () => renderPracticeCard(topic, lessonNo, { editing: true }));
+
+    const urls = (await signedImageUrls(sub.image_paths)).filter(Boolean);
+    const box = document.getElementById('cp-sub-images');
+    if (!box || course?.practiceTopicId !== topic.id) return; // moved on meanwhile
+    box.innerHTML = urls.length
+      ? urls
+          .map(
+            (url, i) =>
+              `<a href="${escAttr(url)}" target="_blank" rel="noopener"><img src="${escAttr(url)}" alt="Practice image ${i + 1}" loading="lazy"></a>`
+          )
+          .join('')
+      : sub.image_paths?.length
+        ? '<span class="cp-sub-loading">Could not load the images.</span>'
+        : '';
+  }
+
+  function wirePracticeForm(card, topic, lessonNo) {
+    const form = card.querySelector('.cp-practice-form');
+    const filesInput = form.querySelector('.cp-practice-files');
+    const addButton = form.querySelector('.cp-add-images');
+    const textInput = form.querySelector('.cp-practice-text');
+    const previews = form.querySelector('.cp-previews');
+    const errorEl = form.querySelector('.cp-form-error');
+    const button = form.querySelector('button[type="submit"]');
+    const existing = practiceSubs.get(topic.id);
+
+    // The images that will be submitted, in order: ones already submitted
+    // (kept unless removed) and newly picked files. Each can be removed.
+    const images = (existing?.image_paths || []).map((path) => ({ path, url: null }));
+    let busy = false;
+
+    const showError = (message) => {
+      errorEl.textContent = message;
+      errorEl.hidden = !message;
+    };
+
+    const drawPreviews = () => {
+      previews.innerHTML = images
+        .map(
+          (img, i) => `
+          <div class="cp-thumb">
+            ${img.url ? `<img src="${escAttr(img.url)}" alt="Image ${i + 1}">` : '<span class="cp-thumb-loading">Loading...</span>'}
+            <button type="button" class="cp-thumb-remove" data-remove="${i}" aria-label="Remove image ${i + 1}" title="Remove"${busy ? ' disabled' : ''}>&times;</button>
+          </div>`
+        )
+        .join('');
+      addButton.hidden = busy || images.length >= PRACTICE_MAX_FILES;
+    };
+
+    drawPreviews();
+    if (images.length) {
+      signedImageUrls(images.map((img) => img.path)).then((urls) => {
+        const byPath = new Map(existing.image_paths.map((path, i) => [path, urls[i]]));
+        images.forEach((img) => {
+          if (img.path && !img.url) img.url = byPath.get(img.path) || null;
+        });
+        if (document.contains(form)) drawPreviews();
+      });
+    }
+
+    previews.addEventListener('click', (event) => {
+      const remove = event.target.closest('[data-remove]');
+      if (!remove || busy) return;
+      const [img] = images.splice(Number(remove.dataset.remove), 1);
+      if (img?.file && img.url) URL.revokeObjectURL(img.url);
+      showError('');
+      drawPreviews();
+    });
+
+    filesInput.addEventListener('change', () => {
+      const picked = [...filesInput.files];
+      filesInput.value = ''; // so the same file can be picked again after removing it
+      const problems = [];
+      for (const file of picked) {
+        if (images.length >= PRACTICE_MAX_FILES) {
+          problems.push(`Only ${PRACTICE_MAX_FILES} images are allowed; remove one to add another.`);
+          break;
+        }
+        if (!PRACTICE_TYPES.includes(file.type)) problems.push(`"${file.name}" is not a PNG, JPG, WebP or GIF image.`);
+        else if (file.size > PRACTICE_MAX_BYTES) problems.push(`"${file.name}" is larger than 5 MB.`);
+        else images.push({ file, url: URL.createObjectURL(file) });
+      }
+      showError(problems.join(' '));
+      drawPreviews();
+    });
+
+    form.querySelector('.cp-practice-cancel')?.addEventListener('click', () => {
+      images.forEach((img) => img.file && URL.revokeObjectURL(img.url));
+      renderPracticeCard(topic, lessonNo);
+    });
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (busy) return;
+      const explanation = textInput.value.trim();
+      if (!images.length) {
+        showError('Add at least one image of your work.');
+        return;
+      }
+      showError('');
+      busy = true;
+      drawPreviews();
+      button.disabled = true;
+      button.textContent = 'Uploading...';
+
+      const uploaded = [];
+      try {
+        const paths = [];
+        for (const [i, img] of images.entries()) {
+          if (img.path) {
+            paths.push(img.path);
+            continue;
+          }
+          const safeName = img.file.name.replace(/[^a-zA-Z0-9.\-_]/g, '_').slice(-80);
+          const path = `${state.user.id}/${topic.id}/${Date.now()}-${i}-${safeName}`;
+          const { error } = await supabaseClient.storage.from(PRACTICE_BUCKET).upload(path, img.file, { contentType: img.file.type });
+          if (error) throw new Error(`Could not upload "${img.file.name}": ${error.message}`);
+          uploaded.push(path);
+          paths.push(path);
+        }
+
+        button.textContent = 'Saving...';
+        const query = existing
+          ? supabaseClient.from('practice_submissions').update({ explanation, image_paths: paths }).eq('id', existing.id)
+          : supabaseClient
+              .from('practice_submissions')
+              .insert({ user_id: state.user.id, topic_id: topic.id, explanation, image_paths: paths });
+        const { data, error } = await query.select().single();
+        if (error) throw new Error(`Could not save your submission: ${error.message}`);
+
+        // Delete the files of images that were removed (best effort).
+        const dropped = (existing?.image_paths || []).filter((path) => !paths.includes(path));
+        if (dropped.length) {
+          const { error: removeError } = await supabaseClient.storage.from(PRACTICE_BUCKET).remove(dropped);
+          if (removeError) console.error('Failed to remove old practice images:', removeError.message);
+        }
+
+        practiceSubs.set(topic.id, data);
+        images.forEach((img) => img.file && URL.revokeObjectURL(img.url));
+        markLessonSubmitted(topic.id);
+        await renderPracticeCard(topic, lessonNo);
+      } catch (err) {
+        console.error(err.message);
+        if (uploaded.length) await supabaseClient.storage.from(PRACTICE_BUCKET).remove(uploaded);
+        showError(err.message);
+        busy = false;
+        drawPreviews();
+        button.disabled = false;
+        button.textContent = existing ? 'Update submission' : `Submit practice (+${PRACTICE_XP} XP)`;
+      }
+    });
+  }
+
+  function markLessonSubmitted(topicId) {
+    const head = els.article.querySelector(`.cp-lesson-head[data-topic="${CSS.escape(String(topicId))}"]`);
+    if (head && !head.querySelector('.cp-lesson-sub')) {
+      head.insertAdjacentHTML('beforeend', `<span class="cp-lesson-sub" title="Practice submitted">${ICONS.check}</span>`);
+    }
+  }
+
+  // A hash change to another video of the course on screen just switches the
+  // video instead of re-rendering the page (keeps the player and scroll).
+  function routeInCourse(route) {
+    if (!course || route.kind !== 'group' || !route.video) return false;
+    if (`${Number(route.id)}/${route.name}` !== course.key) return false;
+    if (!els.article.querySelector('.course-player')) return false;
+    const index = course.videos.findIndex((v) => v.id === route.video);
+    if (index === -1) return false;
+    if (index !== course.index) selectVideo(index);
+    return true;
+  }
+
 
   function notFound() {
     document.title = 'Not found | Robodarshan Learning Portal';
@@ -890,11 +1554,9 @@
     document.title = `${item.title} | Robodarshan Learning Portal`;
     state.openStages.add(stage.id);
 
-    const groupName = kind === 'topic' ? (item.group_name || '').trim() : '';
     const crumbTrail = crumbs([
       { label: 'Learnings', href: '#/' },
       { label: `Stage ${stage.number}`, href: `#/stage/${stage.number}` },
-      ...(groupName ? [{ label: groupName, href: groupHref(stage, groupName) }] : []),
       { label: item.title },
     ]);
 
@@ -961,7 +1623,8 @@
     if (kind === 'stage' || kind === 'session' || kind === 'topic' || kind === 'project') return { kind, id };
     if (kind === 'group' && parts[2]) {
       try {
-        return { kind, id, name: decodeURIComponent(parts[2]) };
+        const video = parts[3] === 'v' && parts[4] ? decodeURIComponent(parts[4]) : null;
+        return { kind, id, name: decodeURIComponent(parts[2]), video };
       } catch (err) {
         return { kind: 'home' };
       }
@@ -971,20 +1634,34 @@
 
   async function render({ keepScroll = false } = {}) {
     const token = ++routeToken;
-    const route = parseRoute();
+    let route = parseRoute();
     const scrollY = window.scrollY;
+
+    const grouped = route.kind === 'topic' ? findItem('topic', route.id) : null;
+    if (grouped && isGrouped(grouped.item)) {
+      const name = grouped.item.group_name.trim();
+      const videos = await loadGroupVideos(grouped.stage, name).catch(() => []);
+      if (token !== routeToken) return;
+      const first = videos.find((v) => v.topic.id === grouped.item.id);
+      history.replaceState(null, '', first ? videoHref(grouped.stage, name, first.id) : groupHref(grouped.stage, name));
+      route = parseRoute();
+    }
 
     if (!keepScroll) els.article.innerHTML = '<p class="docs-loading">Loading...</p>';
 
     let html;
     if (route.kind === 'home') html = renderHome();
     else if (route.kind === 'stage') html = renderStage(route.id);
-    else if (route.kind === 'group') html = renderGroup(route.id, route.name);
+    else if (route.kind === 'group') html = await renderGroup(route.id, route.name, route.video);
     else html = await renderLesson(route.kind, route.id);
 
     if (token !== routeToken) return; // a newer navigation superseded this one
 
+    stopCourse();
     els.article.innerHTML = html;
+    // The course player uses the full width (no "On this page" column).
+    els.shell?.classList.toggle('is-wide', Boolean(els.article.querySelector('.course-player')));
+    wireCoursePlayer(route);
     renderSidebar(route);
     wireQuizzes();
     wireCompletion();
@@ -999,21 +1676,48 @@
     updateScrollState();
   }
 
-  window.addEventListener('hashchange', () => render());
+  window.addEventListener('hashchange', () => {
+    if (!routeInCourse(parseRoute())) render();
+  });
 
   /* ----------------------------------------------------------
      Search (Ctrl K)
      ---------------------------------------------------------- */
 
+  // Videos of topic groups, filled in the background after boot (for search).
+  const searchVideos = [];
+
+  function prefetchGroupVideos() {
+    state.stages.forEach((stage) => {
+      topicEntries(stage.topics)
+        .filter((e) => e.group)
+        .forEach((e) => {
+          loadGroupVideos(stage, e.group)
+            .then((videos) =>
+              videos.forEach((v) =>
+                searchVideos.push({
+                  href: videoHref(stage, e.group, v.id),
+                  title: v.title,
+                  where: `Stage ${stage.number} · ${e.group} · Video ${v.index + 1}: ${v.topic.title}`,
+                })
+              )
+            )
+            .catch((err) => console.error('Failed to load course videos:', err.message));
+        });
+    });
+  }
+
   function searchIndex() {
-    return state.stages.flatMap((stage) =>
-      stageItems(stage).map(({ kind, item }) => ({
-        kind,
-        id: item.id,
-        title: item.title,
-        where: `Stage ${stage.number} · ${KIND_LABEL[kind]}`,
-      }))
-    );
+    return [
+      ...state.stages.flatMap((stage) =>
+        stageItems(stage).map(({ kind, item }) => ({
+          href: hrefFor(kind, item.id),
+          title: item.title,
+          where: `Stage ${stage.number} · ${KIND_LABEL[kind]}`,
+        }))
+      ),
+      ...searchVideos,
+    ];
   }
 
   let searchActive = -1;
@@ -1029,7 +1733,7 @@
       .filter((entry) => entry.title.toLowerCase().includes(query) || entry.where.toLowerCase().includes(query))
       .slice(0, 12);
     els.searchResults.innerHTML = hits.length
-      ? hits.map((h) => `<a class="docs-search-result" href="${hrefFor(h.kind, h.id)}">${esc(h.title)}<small>${esc(h.where)}</small></a>`).join('')
+      ? hits.map((h) => `<a class="docs-search-result" href="${escAttr(h.href)}">${esc(h.title)}<small>${esc(h.where)}</small></a>`).join('')
       : '<div class="docs-search-empty">No matching lessons.</div>';
     els.searchResults.hidden = false;
   }
@@ -1121,6 +1825,7 @@
     if (open) state.openStages.add(open.id);
 
     await render();
+    prefetchGroupVideos();
   }
 
   init();

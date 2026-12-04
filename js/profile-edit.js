@@ -1,7 +1,8 @@
 // Depends on js/supabase-client.js (exposes global `supabaseClient`).
 //
 // Renders a self-service "Edit Profile" card: every user (any role) can
-// update their own name, mobile number, enrollment number and profile
+// update their own name, mobile number, enrollment number (IIEST) or
+// institution (other accounts) and profile
 // picture. gsuite_email is shown but never editable (it's how login is
 // matched), and role/total_xp/assigned_trainee_id can't be changed here at
 // all -- see supabase/migrations/016_self_service_profile_edit.sql, which
@@ -30,16 +31,23 @@ function renderProfileEditSection(container, profile, onSaved) {
           <label class="field-label" for="profile-edit-mobile">Mobile Number</label>
           <input type="tel" id="profile-edit-mobile" class="input" required maxlength="20" value="${escPE(profile.mobile_number)}" />
         </div>
-        <div class="form-field">
+        ${
+          isIiestEmail(profile.gsuite_email)
+            ? `<div class="form-field">
           <label class="field-label" for="profile-edit-enrollment">Enrollment Number</label>
           <input type="text" id="profile-edit-enrollment" class="input" required maxlength="50" value="${escPE(profile.enrollment_number)}" />
-        </div>
+        </div>`
+            : `<div class="form-field">
+          <label class="field-label" for="profile-edit-institution">College / Institution / Organisation</label>
+          <input type="text" id="profile-edit-institution" class="input" required maxlength="200" value="${escPE(profile.institution)}" />
+        </div>`
+        }
         <div class="form-field">
           <label class="field-label" for="profile-edit-picture">Profile Picture</label>
           <input type="file" id="profile-edit-picture" class="file-input" accept="image/*" />
         </div>
         <div class="form-field">
-          <label class="field-label" for="profile-edit-email">Institute Email (not editable)</label>
+          <label class="field-label" for="profile-edit-email">Login Email (not editable)</label>
           <input type="email" id="profile-edit-email" class="input" value="${escPE(profile.gsuite_email)}" disabled />
         </div>
         <div class="profile-edit-actions">
@@ -96,8 +104,11 @@ function renderProfileEditSection(container, profile, onSaved) {
       const updates = {
         name: document.getElementById('profile-edit-name').value.trim(),
         mobile_number: document.getElementById('profile-edit-mobile').value.trim(),
-        enrollment_number: document.getElementById('profile-edit-enrollment').value.trim(),
       };
+      const enrollmentInput = document.getElementById('profile-edit-enrollment');
+      const institutionInput = document.getElementById('profile-edit-institution');
+      if (enrollmentInput) updates.enrollment_number = enrollmentInput.value.trim();
+      if (institutionInput) updates.institution = institutionInput.value.trim();
 
       const file = document.getElementById('profile-edit-picture').files[0];
       if (file) {

@@ -103,7 +103,7 @@
             return div.innerHTML;
         }
 
-        function renderProfileHero(profile, display) {
+        function renderProfileHero(profile, display, hasAccess) {
             const card = document.getElementById('dashboard-card');
 
             card.innerHTML = `
@@ -115,7 +115,11 @@
                             <span class="role-badge">${esc(display.badge)}</span>
                         </div>
                         <div class="profile-email">${esc(profile.gsuite_email)}</div>
-                        <div class="profile-enrollment">Enrollment No. <strong>${esc(profile.enrollment_number)}</strong></div>
+                        ${profile.enrollment_number
+                            ? `<div class="profile-enrollment">Enrollment No. <strong>${esc(profile.enrollment_number)}</strong></div>`
+                            : profile.institution
+                                ? `<div class="profile-enrollment">${esc(profile.institution)}</div>`
+                                : ''}
                     </div>
                 </div>
 
@@ -129,6 +133,15 @@
                     </div>
                     <div class="profile-progress-sub">${esc(display.subLabel)}</div>
                 </div>
+
+                ${hasAccess ? '' : `
+                <div class="course-locked-banner">
+                    <strong>&#128274; The full course is locked for this account</strong>
+                    <span>You can see every stage and chapter in the Learning Portal. To study them (lessons, videos,
+                        quizzes, projects and practice), buy the course: contact Robodarshan and we will unlock it
+                        for ${esc(profile.gsuite_email)}.</span>
+                    <a href="/pages/contact.html" class="btn btn-primary">Contact Robodarshan to buy</a>
+                </div>`}
 
                 <a href="/pages/learning-portal.html" class="btn btn-primary profile-cta">Go to Learning Portal</a>
             `;
@@ -145,14 +158,14 @@
             if (!user) return;
 
             const profile = user.profile;
-            const rookieThreshold = await getRookieXpThreshold();
+            const [rookieThreshold, hasAccess] = await Promise.all([getRookieXpThreshold(), getCourseAccess(user)]);
             const display = getXpDisplay(profile.role, profile.total_xp, rookieThreshold);
 
-            renderProfileHero(profile, display);
+            renderProfileHero(profile, display, hasAccess);
 
             renderProfileEditSection(document.getElementById('profile-edit-section'), profile, (updated) => {
                 Object.assign(profile, updated);
-                renderProfileHero(profile, display);
+                renderProfileHero(profile, display, hasAccess);
             });
 
             await renderRoleSection(document.getElementById('role-section'), profile);

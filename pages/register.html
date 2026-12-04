@@ -90,7 +90,7 @@
         <p class="paragraph big">One-time setup before you can access the learning portal.</p>
         <div class="register-card">
             <form id="register-form">
-                <label for="gsuite-email">Institute Email</label>
+                <label for="gsuite-email" id="gsuite-email-label">Login Email</label>
                 <input class="text-field w-input" type="email" id="gsuite-email" name="gsuite-email" readonly />
 
                 <label for="name">Full Name</label>
@@ -100,9 +100,20 @@
                 <input class="text-field w-input" type="tel" id="mobile-number" name="mobile-number" required
                     maxlength="20" />
 
-                <label for="enrollment-number">Enrollment Number</label>
-                <input class="text-field w-input" type="text" id="enrollment-number" name="enrollment-number"
-                    required maxlength="50" />
+                <div id="enrollment-field" hidden>
+                    <label for="enrollment-number">Enrollment Number</label>
+                    <input class="text-field w-input" type="text" id="enrollment-number" name="enrollment-number"
+                        maxlength="50" />
+                </div>
+
+                <div id="institution-field" hidden>
+                    <label for="institution">College / Institution / Organisation</label>
+                    <input class="text-field w-input" type="text" id="institution" name="institution"
+                        maxlength="200" />
+                    <p class="paragraph">IIEST students: please log in with your @students.iiests.ac.in account
+                        instead. With any other account you can see the course chapters; to study them,
+                        buy the course by contacting Robodarshan.</p>
+                </div>
 
                 <label for="personal-email">Personal Email</label>
                 <input class="text-field w-input" type="email" id="personal-email" name="personal-email" required
@@ -168,6 +179,15 @@
 
             currentUser = user;
             document.getElementById('gsuite-email').value = user.email;
+
+            // IIEST students give their enrollment number; everyone else their institution.
+            const iiest = isIiestEmail(user.email);
+            document.getElementById('gsuite-email-label').textContent = iiest ? 'Institute Email' : 'Login Email';
+            document.getElementById('enrollment-field').hidden = !iiest;
+            document.getElementById('enrollment-number').required = iiest;
+            document.getElementById('institution-field').hidden = iiest;
+            document.getElementById('institution').required = !iiest;
+            if (!iiest) document.getElementById('personal-email').value = user.email;
         })();
 
         document.getElementById('register-form').addEventListener('submit', async function (event) {
@@ -211,7 +231,12 @@
                     gsuite_email: currentUser.email,
                     name: document.getElementById('name').value.trim(),
                     mobile_number: document.getElementById('mobile-number').value.trim(),
-                    enrollment_number: document.getElementById('enrollment-number').value.trim(),
+                    enrollment_number: isIiestEmail(currentUser.email)
+                        ? document.getElementById('enrollment-number').value.trim()
+                        : null,
+                    institution: isIiestEmail(currentUser.email)
+                        ? null
+                        : document.getElementById('institution').value.trim(),
                     personal_email: document.getElementById('personal-email').value.trim(),
                     profile_picture_url: publicUrl,
                     role: 'member',

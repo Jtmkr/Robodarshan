@@ -91,14 +91,13 @@
     <section class="section-middle">
         <h1 class="heading-section events">Sign in</h1>
         <div class="login-card">
-            <p class="paragraph big">Sign in with your institute Google account
-                (@students.iiests.ac.in) to access the learning portal.</p>
+            <p class="paragraph big">Sign in with your Google account to access the learning portal.
+                IIEST students: use your institute account (@students.iiests.ac.in) to get the full course.</p>
             <a href="#" id="google-signin-button" class="google-signin-button">
                 <img src="https://developers.google.com/identity/images/g-logo.png" alt="" />
                 Sign in with Google
             </a>
-            <p id="login-error" class="paragraph login-error">Only @students.iiests.ac.in accounts can sign in.
-                Please try again with your institute account.</p>
+            <p id="login-error" class="paragraph login-error">Sign-in did not work. Please try again.</p>
         </div>
     </section>
     <section class="footer">
@@ -145,10 +144,6 @@
     <script src="/js/supabase-client.js"></script>
     <script src="/js/auth.js"></script>
     <script>
-        if (new URLSearchParams(window.location.search).get('error') === 'domain') {
-            document.getElementById('login-error').style.display = 'block';
-        }
-
         document.getElementById('google-signin-button').addEventListener('click', async function (event) {
             event.preventDefault();
             document.getElementById('login-error').style.display = 'none';

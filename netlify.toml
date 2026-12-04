@@ -5,6 +5,16 @@
 [functions]
   directory = "netlify/functions"
 
+# Course content (lesson HTML and PDFs) is NOT served from the site: it lives
+# in the private Supabase storage bucket "course-content" and only accounts
+# with the course can read it (supabase/migrations/030_...). Upload changes
+# with: node tools/upload-course-content.mjs
+[[redirects]]
+  from = "/study-materials/*"
+  to = "/404.html"
+  status = 404
+  force = true
+
 # The AI assistant calls /api/chat; this maps it to the Netlify Function.
 [[redirects]]
   from = "/api/chat"

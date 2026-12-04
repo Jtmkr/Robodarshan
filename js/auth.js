@@ -1,12 +1,28 @@
 // Depends on js/supabase-client.js being loaded first (exposes global `supabaseClient`).
 
-const ALLOWED_EMAIL_DOMAIN = 'students.iiests.ac.in';
+// Any Google account can log in. IIEST students (this domain) get the full
+// Study Portal automatically; other accounts see the chapter list but the
+// content is locked until they buy the course. The database decides access
+// (public.has_full_access, supabase/migrations/030_...); isIiestEmail() is only
+// used for wording and the registration form.
+const IIEST_EMAIL_DOMAIN = 'students.iiests.ac.in';
 const LOGIN_PAGE = '/pages/login.html';
 const REGISTER_PAGE = '/pages/register.html';
 const POST_LOGIN_REDIRECT = '/pages/dashboard.html'; // update if your post-login page is named/located differently
 
-function isAllowedEmail(email) {
-  return typeof email === 'string' && email.toLowerCase().endsWith(`@${ALLOWED_EMAIL_DOMAIN}`);
+function isIiestEmail(email) {
+  return typeof email === 'string' && email.toLowerCase().endsWith(`@${IIEST_EMAIL_DOMAIN}`);
+}
+
+// Whether the logged-in user has the full course (IIEST, bought, or veteran/admin).
+// Falls back to the email domain if the database function is not there yet.
+async function getCourseAccess(user) {
+  const { data, error } = await supabaseClient.rpc('my_course_access');
+  if (error) {
+    console.warn('Could not check course access:', error.message);
+    return isIiestEmail(user?.email);
+  }
+  return data === true;
 }
 
 async function login() {
@@ -14,11 +30,7 @@ async function login() {
     provider: 'google',
     options: {
       redirectTo: `${window.location.origin}${POST_LOGIN_REDIRECT}`,
-      // `hd` only hints Google's account chooser toward this domain, it is not
-      // a security boundary by itself — isAllowedEmail() below is what actually enforces it.
-      queryParams: {
-        hd: ALLOWED_EMAIL_DOMAIN,
-      },
+      queryParams: { prompt: 'select_account' }, // let people pick which Google account to use
     },
   });
 
@@ -40,16 +52,6 @@ async function logout() {
 
   return { error };
 }
-
-supabaseClient.auth.onAuthStateChange(async (event, session) => {
-  if (event !== 'SIGNED_IN' || !session?.user) return;
-
-  if (!isAllowedEmail(session.user.email)) {
-    console.warn(`Rejected login for ${session.user.email}: outside allowed domain.`);
-    await supabaseClient.auth.signOut();
-    window.location.href = `${LOGIN_PAGE}?error=domain`;
-  }
-});
 
 // Session-only check: confirms the visitor is logged in via Supabase Auth,
 // but does NOT require a completed `users` profile row. Used by register.html

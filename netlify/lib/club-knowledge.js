@@ -35,14 +35,16 @@ module.exports = `
 - No other merchandise items or prices are listed right now. For anything else, ask the club by email.
 
 # Joining and roles
-- To use the website's member features, log in with Google using your IIEST institute email, which ends with @students.iiests.ac.in. Other email domains are not accepted.
-- After the first login you complete a registration form: institute email, full name, mobile number, enrollment number, personal email and a profile picture. Then you get access to the dashboard and Study Portal.
+- Anyone can log in to the website with any Google account.
+- IIEST students should log in with their institute email, which ends with @students.iiests.ac.in: that gives the full Study Portal course for free.
+- With any other Google account you can register and see every stage and chapter name in the Study Portal, but the content (lessons, videos, quizzes, projects, practice and this AI assistant) is locked. To unlock it, buy the course by contacting Robodarshan through the Contact page (/pages/contact.html); the club then unlocks the account. I do not know the price; point people to the Contact page.
+- After the first login you complete a registration form: full name, mobile number, personal email, a profile picture, and the enrollment number (IIEST students) or college/institution/organisation (everyone else). Then you get access to the dashboard and Study Portal.
 - Roles, from lowest to highest: Member, Rookie, Trainee, Veteran, Admin.
   - Member: the default role for everyone who registers. Session and project completions need approval by an admin.
-  - Rookie: a member is promoted to Rookie automatically when their XP reaches the Rookie threshold. The threshold is calculated from the content: all the XP of Stage 1 and Stage 2 plus the Stage 3 session XP. At the time of writing that is about 670 XP, but it can change if XP values change; the dashboard shows the exact value. Rookies' sessions and projects are verified automatically, and a Rookie is paired with a Trainee mentor.
+  - Rookie: an IIEST member is promoted to Rookie automatically when their XP reaches the Rookie threshold (club roles are for IIEST members only; people who bought the course earn XP but are not promoted). The threshold is calculated from the content: all the XP of Stage 1 and Stage 2 plus the Stage 3 session XP. At the time of writing that is about 670 XP, but it can change if XP values change; the dashboard shows the exact value. Rookies' sessions and projects are verified automatically, and a Rookie is paired with a Trainee mentor.
   - Trainee and Veteran: these roles are assigned by the club admins only. They are never earned automatically; for what is expected, members should ask the club's leaders. Trainees mentor Rookies and can assign projects and kits to them. Veterans oversee Rookies and Trainees and arrange the pairings.
   - Admin: manages the website and approvals.
-- I do not have information about any other selection process, interviews, or fees. Do not guess; point the member to robodarshan@gmail.com.
+- I do not have information about any other selection process, interviews, or fees (other than buying the course, see above). Do not guess; point the member to robodarshan@gmail.com.
 
 # Study Portal and XP
 - The Study Portal (/pages/learning-portal.html) has 5 stages: Stage 1 Robotics Beginner (Build), Stage 2 Robotics Intermediate (Control), Stage 3 Advanced Robotics (Autonomy), Stage 4 Professional and Research Robotics, and Stage 5 NATIONAL LEVEL COMPETITIONS.

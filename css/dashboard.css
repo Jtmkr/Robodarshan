@@ -742,3 +742,23 @@
     align-items: flex-start;
   }
 }
+
+/* Course locked (non-IIEST account that has not bought the course) */
+.course-locked-banner {
+  flex: 1 1 100%;
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 16px 18px;
+  border: 1px solid rgba(242, 180, 65, 0.45);
+  border-radius: var(--rd-radius-md);
+  background: rgba(242, 180, 65, 0.08);
+  color: var(--rd-text);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.course-locked-banner strong {
+  color: var(--rd-white);
+  font-size: 15px;
+}

@@ -230,6 +230,22 @@ exports.handler = async function handler(event) {
   }
   if (!userId) return send(401, { error: 'Please log in again to use the assistant.', reason: 'auth' });
 
+  // The assistant is part of the full course: IIEST students, accounts that
+  // bought it, veterans and admins (public.has_full_access, migration 030).
+  let hasAccess;
+  try {
+    hasAccess = await rpc(cfg, 'has_full_access', { uid: userId });
+  } catch (err) {
+    console.error('Course access check failed:', err.message);
+    return send(502, { error: 'Could not check your course access. Please try again.', reason: 'busy' });
+  }
+  if (hasAccess !== true) {
+    return send(403, {
+      error: 'The AI assistant is part of the full Robodarshan course. To unlock it, contact Robodarshan to buy the course.',
+      reason: 'locked',
+    });
+  }
+
   const raw = event.isBase64Encoded ? Buffer.from(event.body || '', 'base64').toString('utf8') : event.body || '';
   const body = safeParse(raw);
 

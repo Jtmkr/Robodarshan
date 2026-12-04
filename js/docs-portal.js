@@ -21,8 +21,14 @@
 //   - every quiz attempt is stored as history and never affects XP
 //
 // Lesson bodies live next to the PDFs: /study-materials/stage-1/3.pdf is
-// rendered from /study-materials/stage-1/content/3.html. If that file is
-// missing the PDF is embedded instead.
+// rendered from stage-1/content/3.html. Both are read from the private storage
+// bucket "course-content" (not served publicly). If the HTML is missing the
+// PDF is embedded instead.
+//
+// Course access (supabase/migrations/030_...): IIEST students, accounts that
+// bought the course, veterans and admins see everything; other accounts see
+// the stage and chapter names only, with a "locked: contact Robodarshan to
+// buy" card instead of the content.
 
 (function () {
   'use strict';
@@ -36,7 +42,12 @@
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
     bolt:
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+    lock:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
   };
+
+  // Where locked users go to buy the course.
+  const BUY_URL = '/pages/contact.html';
 
   const KIND_LABEL = { session: 'Session', topic: 'Topic', project: 'Project' };
   const GROUPS = [
@@ -62,6 +73,7 @@
 
   const state = {
     user: null,
+    access: false, // full course (IIEST / bought / veteran / admin); false = chapter names only
     stages: [], // [{ ...stage, sessions, topics, projects }]
     completions: new Map(), // "type:id" -> status
     attempts: new Map(), // "type:id" -> [{score,total,...}] oldest first
@@ -259,14 +271,30 @@
 
   const hrefFor = (kind, id) => `#/${kind}/${id}`;
 
+  // Lesson files live in the private storage bucket "course-content", at the
+  // same paths as in the repo's study-materials/ folder (uploaded with
+  // tools/upload-course-content.mjs). pdf_url "/study-materials/stage-1/3.pdf"
+  // -> PDF "stage-1/3.pdf", lesson body "stage-1/content/3.html".
+  const CONTENT_BUCKET = 'course-content';
+
+  function storagePath(url) {
+    return url ? url.replace(/^\/?study-materials\//, '') : null;
+  }
+
   function contentUrlFor(item) {
     if (!item.pdf_url) return null;
-    return item.pdf_url.replace(/([^/]+)\.pdf$/i, 'content/$1.html');
+    return storagePath(item.pdf_url).replace(/([^/]+)\.pdf$/i, 'content/$1.html');
   }
 
   /* ----------------------------------------------------------
      Data
      ---------------------------------------------------------- */
+
+  // Only the chapter-list columns: quiz questions/answers and project details
+  // come from get_item_details() for users with access (migrations 030/031).
+  const TOPIC_COLUMNS =
+    'id, stage_id, title, learning_objectives, pdf_url, order_index, xp_value, status, created_at, group_name, section, reading_only';
+  const PROJECT_COLUMNS = 'id, stage_id, title, pdf_url, order_index, xp_value, created_at';
 
   async function loadStages() {
     const { data: stages, error } = await supabaseClient.from('stages').select('*').order('number', { ascending: true });
@@ -274,16 +302,25 @@
 
     state.stages = await Promise.all(
       (stages || []).map(async (stage) => {
-        const [sessions, topics, projects] = await Promise.all([
-          supabaseClient.from('sessions').select('*').eq('stage_id', stage.id).order('created_at', { ascending: true }),
+        const topicQuery = (columns) =>
           supabaseClient
             .from('topics')
-            .select('*')
+            .select(columns)
             .eq('stage_id', stage.id)
             .eq('status', 'published')
-            .order('order_index', { ascending: true }),
-          supabaseClient.from('projects').select('*').eq('stage_id', stage.id).order('order_index', { ascending: true }),
+            .order('order_index', { ascending: true });
+        let [sessions, topics, projects] = await Promise.all([
+          supabaseClient.from('sessions').select('*').eq('stage_id', stage.id).order('created_at', { ascending: true }),
+          topicQuery(TOPIC_COLUMNS),
+          supabaseClient.from('projects').select(PROJECT_COLUMNS).eq('stage_id', stage.id).order('order_index', { ascending: true }),
         ]);
+        // A database without one of the newer columns (an older migration not run yet).
+        if (topics.error) {
+          console.error('Failed to load topics:', topics.error.message);
+          topics = await topicQuery('*');
+        }
+        if (topics.error) console.error('Failed to load topics:', topics.error.message);
+        if (projects.error) console.error('Failed to load projects:', projects.error.message);
         return {
           ...stage,
           sessions: sessions.data || [],
@@ -322,21 +359,42 @@
     });
   }
 
-  async function fetchLessonHtml(url) {
-    if (!url) return null;
-    if (contentCache.has(url)) return contentCache.get(url);
+  // Lesson images point at /study-materials/... (not served publicly): swap them
+  // for signed links to the same files in the private bucket, in one request.
+  const SIGNED_URL_SECONDS = 12 * 3600; // lesson HTML is cached for the visit
+
+  async function withSignedImages(html) {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    const images = [...tpl.content.querySelectorAll('img[src^="/study-materials/"]')];
+    if (!images.length) return html;
+    const paths = [...new Set(images.map((img) => storagePath(img.getAttribute('src'))))];
+    const { data, error } = await supabaseClient.storage.from(CONTENT_BUCKET).createSignedUrls(paths, SIGNED_URL_SECONDS);
+    if (error) {
+      console.error('Failed to load lesson images:', error.message);
+      return html;
+    }
+    const byPath = new Map((data || []).filter((d) => d.signedUrl).map((d) => [d.path, d.signedUrl]));
+    images.forEach((img) => {
+      const url = byPath.get(storagePath(img.getAttribute('src')));
+      if (url) img.setAttribute('src', url);
+    });
+    return tpl.innerHTML;
+  }
+
+  async function fetchLessonHtml(path) {
+    if (!path || !state.access) return null;
+    if (contentCache.has(path)) return contentCache.get(path);
     let html = null;
     try {
-      const response = await fetch(url);
-      if (response.ok) {
-        const text = await response.text();
-        // A host that falls back to index.html for unknown paths returns 200.
-        if (!/<!doctype|<html/i.test(text)) html = text;
-      }
+      const { data, error } = await supabaseClient.storage.from(CONTENT_BUCKET).download(path);
+      if (error) throw error;
+      const text = await data.text();
+      if (!/<!doctype|<html/i.test(text)) html = await withSignedImages(text);
     } catch (err) {
-      console.error('Failed to load lesson content:', err.message);
+      console.error(`Failed to load lesson content ${path}:`, err.message || err);
     }
-    contentCache.set(url, html);
+    contentCache.set(path, html);
     return html;
   }
 
@@ -344,18 +402,41 @@
   // the file actually exists.
   const pdfCache = new Map(); // url -> boolean
 
-  async function pdfExists(url) {
-    if (!url) return false;
+  // Returns a short-lived signed URL for the lesson's PDF, or null if there is none.
+  async function pdfLink(url) {
+    if (!url || !state.access) return null;
     if (pdfCache.has(url)) return pdfCache.get(url);
-    let ok = false;
+    let link = null;
     try {
-      const response = await fetch(url, { method: 'HEAD' });
-      ok = response.ok && /pdf/i.test(response.headers.get('content-type') || '');
+      const { data, error } = await supabaseClient.storage.from(CONTENT_BUCKET).createSignedUrl(storagePath(url), SIGNED_URL_SECONDS);
+      if (!error && data?.signedUrl) link = data.signedUrl;
     } catch (err) {
       console.error('Failed to check PDF:', err.message);
     }
-    pdfCache.set(url, ok);
-    return ok;
+    pdfCache.set(url, link);
+    return link;
+  }
+
+  // Quiz questions/answers and project details, for users with access.
+  const detailsCache = new Map(); // "kind:id" -> details | null
+
+  async function loadItemDetails(kind, item) {
+    if (kind === 'session' || !state.access) return;
+    const key = keyOf(kind, item.id);
+    if (!detailsCache.has(key)) {
+      let details = null;
+      const { data, error } = await supabaseClient.rpc('get_item_details', { p_kind: kind, p_id: item.id });
+      if (!error) details = data;
+      else {
+        // Before migration 030: read the columns directly.
+        const columns = kind === 'project' ? 'quiz, requirements, instructions' : 'quiz';
+        const direct = await supabaseClient.from(kind === 'project' ? 'projects' : 'topics').select(columns).eq('id', item.id).maybeSingle();
+        if (direct.error) console.error('Failed to load lesson details:', error.message);
+        else details = direct.data;
+      }
+      detailsCache.set(key, details);
+    }
+    Object.assign(item, detailsCache.get(key) || {});
   }
 
   /* ----------------------------------------------------------
@@ -371,7 +452,7 @@
           ? '<span class="nav-pending-dot" title="Pending approval"></span>'
           : '';
     return `<a class="nav-link${active ? ' is-active' : ''}" href="${hrefFor(kind, item.id)}"${active ? ' aria-current="page"' : ''}>
-      <span class="nav-link-text">${esc(item.title)}</span>${marker}</a>`;
+      <span class="nav-link-text">${esc(item.title)}</span>${marker}${lockMark()}</a>`;
   }
 
   function renderSidebar(route) {
@@ -394,7 +475,7 @@
                     const onPage = route.kind === 'group' && Number(route.id) === stage.number && route.name === entry.group;
                     const inside = onPage || entry.items.some((t) => isActive('topic', t));
                     return `<a class="nav-link${inside ? ' is-active' : ''}" href="${escAttr(groupHref(stage, entry.group))}"${onPage ? ' aria-current="page"' : ''}>
-                      <span class="nav-link-text">${esc(entry.group)}</span></a>`;
+                      <span class="nav-link-text">${esc(entry.group)}</span>${lockMark()}</a>`;
                   })
                   .join('');
           return `<div class="nav-group-title">${group.title}</div>${links}`;
@@ -551,6 +632,30 @@
      Views
      ---------------------------------------------------------- */
 
+  function lockedCard(what) {
+    return `
+      <div class="locked-card">
+        <span class="locked-icon">${ICONS.lock}</span>
+        <h2>${esc(what)} is locked</h2>
+        <p>The full Robodarshan course (every stage: lessons, videos, quizzes, projects and practice) is included for
+          IIEST students. With this account you can see the chapters; to study them, buy the course.</p>
+        <a class="btn" href="${BUY_URL}">Contact Robodarshan to buy</a>
+        <small>After payment, Robodarshan unlocks the course for <strong>${esc(state.user?.email || 'your account')}</strong>.
+          IIEST student? Log in with your @students.iiests.ac.in account instead.</small>
+      </div>`;
+  }
+
+  function lockedBanner() {
+    return `
+      <div class="locked-banner">
+        <span class="locked-icon">${ICONS.lock}</span>
+        <div><strong>Course locked</strong><span>You can see all the chapters. To open them, buy the course.</span></div>
+        <a class="btn" href="${BUY_URL}">Contact Robodarshan to buy</a>
+      </div>`;
+  }
+
+  const lockMark = () => (state.access ? '' : `<span class="nav-lock" aria-label="Locked">${ICONS.lock}</span>`);
+
   function crumbs(parts) {
     return `<nav class="crumbs" aria-label="Breadcrumb">${parts
       .map((p, i) => (p.href && i < parts.length - 1 ? `<a href="${p.href}">${esc(p.label)}</a>` : `<span>${esc(p.label)}</span>`))
@@ -608,7 +713,7 @@
     return `
       <h1 class="doc-title">Learning Portal</h1>
       <p class="doc-lead">Work through each stage: read the lessons, take the quizzes and complete the projects to earn XP.</p>
-      ${overviewCard('Overall progress', countsFor(state.stages))}
+      ${state.access ? overviewCard('Overall progress', countsFor(state.stages)) : lockedBanner()}
       <h2 class="doc-section-title">Stages</h2>
       <div class="stage-grid">${cards || '<p class="content-note">No stages have been published yet.</p>'}</div>`;
   }
@@ -626,6 +731,7 @@
         <div class="item-row-main"><strong>${esc(item.title)}</strong>${subtitle ? `<span>${esc(subtitle)}</span>` : ''}</div>
         ${badge}
         ${Number(item.xp_value) > 0 ? `<span class="chip chip-xp">+${esc(item.xp_value)} XP</span>` : ''}
+        ${lockMark()}
       </a>`;
   }
 
@@ -633,6 +739,7 @@
     return `
       <a class="item-row" href="${escAttr(groupHref(stage, entry.group))}">
         <div class="item-row-main"><strong>${esc(entry.group)}</strong><span>Video course · ${entry.items.length} lessons</span></div>
+        ${lockMark()}
       </a>`;
   }
 
@@ -650,7 +757,7 @@
       ${crumbs([{ label: 'Learnings', href: '#/' }, { label: `Stage ${stage.number}` }])}
       <h1 class="doc-title">Stage ${esc(stage.number)}: ${esc(stage.title)}</h1>
       ${stage.theme ? `<p class="doc-lead">${esc(stage.theme)}</p>` : ''}
-      ${overviewCard('Stage progress', countsFor([stage]))}
+      ${state.access ? overviewCard('Stage progress', countsFor([stage])) : lockedBanner()}
       ${section('Sessions', 'session', stage.sessions, (s) => s.content)}
       <h2 class="doc-section-title">Topics</h2>
        <div class="item-list">${
@@ -691,6 +798,34 @@
     if (!stage || !items.length) return notFound();
     document.title = `${name} | Robodarshan Learning Portal`;
     state.openStages.add(stage.id);
+
+    if (!state.access) {
+      return `
+        ${crumbs([
+          { label: 'Learnings', href: '#/' },
+          { label: `Stage ${stage.number}`, href: `#/stage/${stage.number}` },
+          { label: name },
+        ])}
+        <h1 class="doc-title">${esc(name)}</h1>
+        <p class="doc-lead">Stage ${esc(stage.number)}: ${esc(stage.title)} &middot; video course &middot; ${items.length} lessons</p>
+        ${lockedCard('This course')}
+        ${sectionsOf(items)
+          .map(
+            (sec) => `<h2 class="doc-section-title">${esc(sec.title)}</h2>
+          <div class="item-list">${sec.lessons
+            .map(
+              ({ topic, lessonIndex }) => `
+            <div class="item-row is-locked">
+              <div class="item-row-main"><strong>${lessonIndex + 1}. ${esc(topic.title)}</strong>${
+                topic.learning_objectives ? `<span>${esc(topic.learning_objectives)}</span>` : ''
+              }</div>
+              ${lockMark()}
+            </div>`
+            )
+            .join('')}</div>`
+          )
+          .join('')}`;
+    }
 
     const [videos] = await Promise.all([loadGroupVideos(stage, name), loadPracticeSubmissions(items)]);
     const store = readCourseStore(stage, name);
@@ -1612,14 +1747,24 @@
       { label: item.title },
     ]);
 
-    const hasPdf = kind !== 'session' && (await pdfExists(item.pdf_url));
+    if (!state.access) {
+      return `
+        ${crumbTrail}
+        <h1 class="doc-title">${esc(item.title)}</h1>
+        ${kind === 'topic' && item.learning_objectives ? `<p class="doc-lead">${esc(item.learning_objectives)}</p>` : ''}
+        <div class="chip-row"><span class="chip">${KIND_LABEL[kind]}</span></div>
+        ${lockedCard(`This ${KIND_LABEL[kind].toLowerCase()}`)}`;
+    }
+
+    const [pdfUrl] = await Promise.all([kind !== 'session' ? pdfLink(item.pdf_url) : null, loadItemDetails(kind, item)]);
+    const hasPdf = Boolean(pdfUrl);
 
     const chips = `
       <div class="chip-row">
         <span class="chip">${KIND_LABEL[kind]}</span>
         ${Number(item.xp_value) > 0 ? `<span class="chip chip-xp">${ICONS.bolt}+${esc(item.xp_value)} XP</span>` : ''}
         ${statusChip(kind, item.id)}
-        ${hasPdf ? `<a class="chip chip-link" href="${escAttr(item.pdf_url)}" target="_blank" rel="noopener noreferrer">${ICONS.pdf}Download PDF</a>` : ''}
+        ${hasPdf ? `<a class="chip chip-link" href="${escAttr(pdfUrl)}" target="_blank" rel="noopener noreferrer">${ICONS.pdf}Download PDF</a>` : ''}
       </div>`;
 
     if (kind === 'session') {
@@ -1639,7 +1784,7 @@
       body = `<div class="prose" id="lesson-content">${lessonHtml}</div>`;
     } else if (hasPdf) {
       body = `<div class="prose"><h2>Study material</h2><p class="content-note">The web version of this lesson isn't available yet, so the PDF is shown below.</p>
-        <iframe class="pdf-embed" src="${escAttr(item.pdf_url)}" title="${escAttr(item.title)} (PDF)"></iframe></div>`;
+        <iframe class="pdf-embed" src="${escAttr(pdfUrl)}" title="${escAttr(item.title)} (PDF)"></iframe></div>`;
     } else {
       body = '<p class="content-note">Study material for this lesson is coming soon.</p>';
     }
@@ -1865,6 +2010,7 @@
     const user = await getCurrentUser();
     if (!user) return; // getCurrentUser() already redirected to login/register
     state.user = user;
+    state.access = await getCourseAccess(user); // from js/auth.js
 
     try {
       await loadStages();
@@ -1885,7 +2031,7 @@
     if (open) state.openStages.add(open.id);
 
     await render();
-    prefetchGroupVideos();
+    if (state.access) prefetchGroupVideos();
   }
 
   init();

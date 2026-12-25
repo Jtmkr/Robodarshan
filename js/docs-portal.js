@@ -775,6 +775,11 @@
   // The live player, while a group page is on screen.
   let course = null; // { key, stage, name, videos, store, index, iframe, yt, ready, pending, timer }
 
+  // Practice-problem lessons (a section such as "Part 3: Practice Problems"):
+  // their titles carry their own number ("Problem 1: ..."), so no lesson number.
+  const isProblemTopic = (topic) => /practice problem/i.test(topic?.section || '');
+  const lessonLabel = (topic, lessonIndex) => (isProblemTopic(topic) ? '' : `${lessonIndex + 1}. `);
+
   function sectionsOf(items) {
     const sections = [];
     items.forEach((t, lessonIndex) => {
@@ -816,7 +821,7 @@
             .map(
               ({ topic, lessonIndex }) => `
             <div class="item-row is-locked">
-              <div class="item-row-main"><strong>${lessonIndex + 1}. ${esc(topic.title)}</strong>${
+              <div class="item-row-main"><strong>${lessonLabel(topic, lessonIndex)}${esc(topic.title)}</strong>${
                 topic.learning_objectives ? `<span>${esc(topic.learning_objectives)}</span>` : ''
               }</div>
               ${lockMark()}
@@ -843,7 +848,8 @@
     const wanted = videos.find((v) => v.id === videoId) || videos.find((v) => v.id === store.last) || videos[0];
     const totalSeconds = videos.reduce((n, v) => n + v.seconds, 0);
     const videoCount = videos.filter((v) => !v.reading).length;
-    const readingCount = videos.length - videoCount;
+    const problemCount = videos.filter((v) => v.reading && isProblemTopic(v.topic)).length;
+    const readingCount = videos.length - videoCount - problemCount;
     // The iframe always holds a real video (a theory-only item hides it).
     const firstVideo = wanted.reading ? videos.find((v) => !v.reading) : wanted;
 
@@ -859,7 +865,7 @@
               return `
               <div class="cp-lesson" data-lesson>
                 <div class="cp-lesson-head" data-topic="${escAttr(topic.id)}">
-                  <span class="cp-lesson-name">${lessonIndex + 1}. ${esc(topic.title)}</span>${
+                  <span class="cp-lesson-name">${lessonLabel(topic, lessonIndex)}${esc(topic.title)}</span>${
                     practiceSubs.has(topic.id) ? `<span class="cp-lesson-sub" title="Practice submitted">${ICONS.check}</span>` : ''
                   }
                 </div>
@@ -869,7 +875,7 @@
                   <a class="cp-item${store.watched.has(v.id) ? ' is-watched' : ''}${v.reading ? ' is-reading' : ''}" href="${escAttr(videoHref(stage, name, v.id))}" data-index="${v.index}" data-search="${escAttr(`${v.title} ${topic.title}`.toLowerCase())}">
                     <span class="cp-item-num">${v.index + 1}</span>
                     <span class="cp-item-title">${esc(v.title)}</span>
-                    ${v.reading ? '<span class="cp-item-dur">Theory</span>' : v.duration ? `<span class="cp-item-dur">${esc(v.duration)}</span>` : ''}
+                    ${v.reading ? `<span class="cp-item-dur">${isProblemTopic(topic) ? 'Problem' : 'Theory'}</span>` : v.duration ? `<span class="cp-item-dur">${esc(v.duration)}</span>` : ''}
                   </a>`
                   )
                   .join('')}
@@ -883,13 +889,13 @@
     return `
       ${crumbTrail}
       <h1 class="doc-title">${esc(name)}</h1>
-      <p class="doc-lead">Stage ${esc(stage.number)}: ${esc(stage.title)} &middot; ${videoCount} videos${readingCount ? ` &middot; ${readingCount} theory-only` : ''} &middot; ${items.length} lessons${totalSeconds ? ` &middot; ${formatTotal(totalSeconds)}` : ''}</p>
+      <p class="doc-lead">Stage ${esc(stage.number)}: ${esc(stage.title)} &middot; ${videoCount} videos${readingCount ? ` &middot; ${readingCount} theory-only` : ''}${problemCount ? ` &middot; ${problemCount} practice problems` : ''} &middot; ${items.length} lessons${totalSeconds ? ` &middot; ${formatTotal(totalSeconds)}` : ''}</p>
       <div class="course-player" data-course="${escAttr(`${stage.number}/${name}`)}">
         <div class="cp-main">
           <div class="cp-frame${wanted.reading ? ' is-reading' : ''}" id="cp-frame">
             <div class="cp-reading-panel">
-              <strong>Theory-only lesson</strong>
-              <span>This lesson has no video. Read the theory below and do the practice.</span>
+              <strong id="cp-reading-title">Theory-only lesson</strong>
+              <span id="cp-reading-text">This lesson has no video. Read the theory below and do the practice.</span>
             </div>
             <iframe id="cp-iframe" src="${escAttr(firstVideo ? embedUrl(firstVideo.id, Boolean(videoId) && !wanted.reading) : 'about:blank')}" title="${escAttr(wanted.title)}"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
@@ -994,9 +1000,16 @@
     course.iframe.title = video.title;
 
     const topic = video.topic;
-    const lessonNo = video.lessonIndex + 1;
+    const problem = isProblemTopic(topic);
+    const lessonNo = problem ? null : video.lessonIndex + 1;
     const section = (topic.section || '').trim();
-    document.getElementById('cp-now-meta').textContent = `${video.reading ? 'Theory-only lesson' : 'Video'} · ${index + 1} of ${course.videos.length}${section ? ` · ${section}` : ''}`;
+    if (video.reading) {
+      document.getElementById('cp-reading-title').textContent = problem ? 'Practice problem' : 'Theory-only lesson';
+      document.getElementById('cp-reading-text').textContent = problem
+        ? 'The problem sheet is below. Model it in SolidWorks, then submit your screenshots.'
+        : 'This lesson has no video. Read the theory below and do the practice.';
+    }
+    document.getElementById('cp-now-meta').textContent = `${video.reading ? (problem ? 'Practice problem' : 'Theory-only lesson') : 'Video'} · ${index + 1} of ${course.videos.length}${section ? ` · ${section}` : ''}`;
     document.getElementById('cp-now-title').textContent = video.title;
     const ytLink = document.getElementById('cp-yt-link');
     ytLink.hidden = Boolean(video.reading);
@@ -1211,7 +1224,8 @@
       </form>`;
   }
 
-  // Fills the practice card for `topic` (lesson `lessonNo`). editing: show the form even if submitted.
+  // Fills the practice card for `topic` (lesson `lessonNo`, null for a practice
+  // problem). editing: show the form even if submitted.
   async function renderPracticeCard(topic, lessonNo, { editing = false } = {}) {
     const card = document.getElementById('cp-lesson-card');
     if (!card || !course) return;
@@ -1219,19 +1233,29 @@
     const tasks = lessonPractice.get(topic.id);
     const theory = lessonTheory.get(topic.id);
     const sub = practiceSubs.get(topic.id);
-    const head = `
-      ${
-        theory
-          ? `<div class="cp-theory">
-        <div class="cp-lesson-card-text"><small>Lesson ${lessonNo}</small><strong>${esc(topic.title)}</strong></div>
+    // Click a picture in the theory (e.g. a problem sheet) to open it full size.
+    card.onclick = (event) => {
+      const img = event.target.closest('.cp-theory img');
+      if (img?.src) window.open(img.src, '_blank', 'noopener');
+    };
+    const theoryHtml = theory
+      ? `<div class="cp-theory">
+        <div class="cp-lesson-card-text"><small>${lessonNo ? `Lesson ${lessonNo}` : 'Practice problem'}</small><strong>${esc(topic.title)}</strong></div>
         <h3 class="cp-block-title">${esc(theory.title)}</h3>
         <div class="prose">${theory.html}</div>
       </div>`
-          : ''
-      }
+      : '';
+    // A lesson without practice tasks has no submit form.
+    card.hidden = !tasks && !theory;
+    if (!tasks) {
+      card.innerHTML = theoryHtml;
+      return;
+    }
+    const head = `
+      ${theoryHtml}
       <div class="cp-practice-head">
         <div class="cp-lesson-card-text">
-          <small>Lesson ${lessonNo} practice</small>
+          <small>${lessonNo ? `Lesson ${lessonNo} practice` : 'Your solution'}</small>
           <strong>${esc(topic.title)}</strong>
         </div>
         ${practiceStatusChip(sub)}

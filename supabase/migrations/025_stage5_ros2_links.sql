@@ -5,7 +5,7 @@
 -- (no quiz, no "Mark as complete", no XP) and leaves the topic out of
 -- progress counts.
 -- The body is the static file study-materials/stage-5/content/ros2.html
--- (two links to the ROS 2 Humble docs); pdf_url points at ros2.pdf only so
+-- (two links to the ROS 2 Jazzy docs); pdf_url points at ros2.pdf only so
 -- the portal can find that file (no PDF is needed).
 --
 -- Run in the Supabase SQL editor of the WEBSITE project, after 024.

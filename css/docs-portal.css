@@ -2460,3 +2460,24 @@ button {
 .item-row.is-locked {
   cursor: default;
 }
+
+/* a lesson with nothing to show under the player (no theory, no practice) */
+.cp-lesson-card[hidden] {
+  display: none;
+}
+
+/* practice-problem sheets (pictures in a lesson's theory): click to open full size */
+.cp-theory .prose img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  cursor: zoom-in;
+}
+
+.cp-sheet-tip {
+  color: var(--text-soft);
+  font-size: 13px;
+}
